@@ -14,10 +14,10 @@ export default function StudentsManagement() {
   const itemsPerPage = 10; 
 
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
-  const [editData, setEditData] = useState({ id: '', nis: '', full_name: '', satdik_id: '', class_name: '' });
+  const [editData, setEditData] = useState({ id: '', nis: '', name: '', satdik_id: '', class_name: '' });
 
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
-  const [newData, setNewData] = useState({ nis: '', full_name: '', satdik_id: '', class_name: '' });
+  const [newData, setNewData] = useState({ nis: '', name: '', satdik_id: '', class_name: '' });
 
   useEffect(() => {
     fetchStudents();
@@ -62,27 +62,68 @@ export default function StudentsManagement() {
     reader.onload = async (evt) => {
       try {
         const wb = XLSX.read(evt.target.result, { type: 'binary' });
-        const data = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]]); 
+        // Mengubah sheet menjadi JSON dengan defval agar kolom kosong tidak di-skip
+        const rawData = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { defval: '' }); 
 
-        if (data.length === 0) return alert("File Excel kosong!");
+        if (rawData.length === 0) return alert("File Excel kosong atau tidak bisa dibaca!");
 
-        const formattedData = data.map(row => ({
-          nis: String(row.NIS || row.nis || ''),
-          full_name: String(row.Nama || row.nama || row.Nama_Lengkap || ''),
-          satdik_id: String(row.Satdik || row.satdik || ''),
-          class_name: String(row.Kelas || row.kelas || '')
-        }));
+        // 1. CLEANSING TAHAP 1: Membersihkan spasi di Judul Kolom (Header) dan Isinya
+        const cleanData = rawData.map(row => {
+          const newRow = {};
+          for (let key in row) {
+            // Ubah semua judul kolom jadi huruf kecil dan buang spasi ujungnya
+            const cleanKey = key.trim().toLowerCase(); 
+            newRow[cleanKey] = String(row[key]).trim();
+          }
+          return newRow;
+        });
 
+        // 2. CLEANSING TAHAP 2: Filter baris siluman dan satukan data
+        const formattedData = cleanData
+          // Filter: Pastikan baris tersebut memiliki nama (kita tidak wajibkan NIS di sini untuk jaga-jaga)
+          .filter(row => row.nama || row.nama_lengkap || row.name || row.name) 
+          .map(row => ({
+            nis: row.nis || '', 
+            name: row.nama || row.nama_lengkap || row.name || row.name || '', // <--- UBAH JADI 'name'
+            satdik_id: row.satdik || '',
+            class_name: row.kelas || ''
+          }));
+
+        if (formattedData.length === 0) {
+          return alert("Tidak ada data valid! Pastikan judul kolom di Excel adalah: nis, nama, satdik, kelas.");
+        }
+
+        // 3. PROSES INPUT KE DATABASE
         const { error } = await supabase.from('students').insert(formattedData);
-        if (error) throw error;
+        if (error) throw error; // Lempar error ke blok catch di bawah jika gagal
         
-        alert(`Sukses mengunggah ${formattedData.length} data siswa!`);
+        // 4. KODE PANCINGAN AUDIT LOG (Opsional jika ingin dicatat)
+        try {
+          const { data: { user } } = await supabase.auth.getUser();
+          await supabase.from('audit_logs').insert([{
+            admin_name: user?.email || 'Admin',
+            action_type: 'TAMBAH',
+            target_table: 'SISWA',
+            description: `Upload massal: Menambahkan ${formattedData.length} siswa baru.`
+          }]);
+        } catch (err) { console.error("Audit gagal:", err); }
+
+        alert(`Sukses! ${formattedData.length} data siswa berhasil diunggah.`);
         fetchStudents(); 
+
       } catch (error) {
-        alert("Terjadi kesalahan. Pastikan format kolom sama dengan Template.");
+        // MENAMPILKAN ERROR ASLI DARI DATABASE
+        console.error("Detail Error Upload:", error);
+        
+        // Cek jika errornya karena NIS bentrok (Duplikat)
+        if (error.code === '23505') {
+          alert("Gagal: Ada NIS di dalam file Excel yang sudah terdaftar di database! Hapus atau perbaiki NIS yang ganda.");
+        } else {
+          alert(`Gagal menyimpan data: ${error.message}`);
+        }
       } finally {
         setUploading(false);
-        fileInputRef.current.value = ""; 
+        if (fileInputRef.current) fileInputRef.current.value = ""; 
       }
     };
     reader.readAsBinaryString(file);
@@ -96,7 +137,7 @@ export default function StudentsManagement() {
   const handleUpdateStudent = async (e) => {
     e.preventDefault();
     const { error } = await supabase.from('students').update({
-      nis: editData.nis, full_name: editData.full_name,
+      nis: editData.nis, name: editData.name,
       satdik_id: editData.satdik_id, class_name: editData.class_name
     }).eq('id', editData.id);
 
@@ -110,7 +151,7 @@ export default function StudentsManagement() {
           admin_name: user?.email || 'Admin',
           action_type: 'UBAH',
           target_table: 'SISWA',
-          description: `Mengubah data siswa: ${editData.full_name}`
+          description: `Mengubah data siswa: ${editData.name}`
         }]);
       } catch (err) { console.error("Audit gagal:", err); }
       // ----------------------------
@@ -134,13 +175,13 @@ export default function StudentsManagement() {
           admin_name: user?.email || 'Admin',
           action_type: 'TAMBAH',
           target_table: 'SISWA',
-          description: `Menambahkan siswa baru: ${newData.full_name}`
+          description: `Menambahkan siswa baru: ${newData.name}`
         }]);
       } catch (err) { console.error("Audit gagal:", err); }
       // ----------------------------
 
       setIsAddModalOpen(false);
-      setNewData({ nis: '', full_name: '', satdik_id: '', class_name: '' }); 
+      setNewData({ nis: '', name: '', satdik_id: '', class_name: '' }); 
       fetchStudents(); 
     }
   };
@@ -196,7 +237,7 @@ export default function StudentsManagement() {
                 students.map((student) => (
                   <tr key={student.id} className="group hover:bg-slate-50/50 transition-colors">
                     <td className="p-4 text-sm font-bold text-slate-700 border-b border-slate-50 group-last:border-0">{student.nis}</td>
-                    <td className="p-4 text-sm font-medium text-slate-600 border-b border-slate-50 group-last:border-0">{student.full_name}</td>
+                    <td className="p-4 text-sm font-medium text-slate-600 border-b border-slate-50 group-last:border-0">{student.name}</td>
                     <td className="p-4 border-b border-slate-50 group-last:border-0">
                       <span className="bg-slate-100 text-slate-600 px-3 py-1 rounded-lg text-xs font-bold uppercase tracking-wider">{student.satdik_id}</span>
                     </td>
@@ -236,7 +277,7 @@ export default function StudentsManagement() {
                 {['nis', 'full_name', 'satdik_id', 'class_name'].map((field) => {
                   const state = isAddModalOpen ? newData : editData;
                   const setState = isAddModalOpen ? setNewData : setEditData;
-                  const labels = { nis: 'NIS', full_name: 'Nama Lengkap', satdik_id: 'Satdik (Unit)', class_name: 'Kelas' };
+                  const labels = { nis: 'NIS', name: 'Nama Lengkap', satdik_id: 'Satdik (Unit)', class_name: 'Kelas' };
                   return (
                     <div key={field}>
                       <label className="block text-xs font-extrabold text-slate-400 uppercase tracking-widest mb-1.5">{labels[field]}</label>
