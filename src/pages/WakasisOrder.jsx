@@ -8,84 +8,71 @@ export default function WakasisOrder() {
   const [orderDate, setOrderDate] = useState('');
   const [satdikName, setSatdikName] = useState('');
   const [isLocked, setIsLocked] = useState(false);
-  useEffect(() => {
-    loadInitialData();
-    checkLockStatus(); // <-- Panggil di sini agar mengecek gembok saat halaman dibuka
-  }, []);
-  
-    const checkLockStatus = async () => {
-      const { data } = await supabase.from('order_locks').select('is_weekly_locked').eq('id', 1).single();
-      if (data) setIsLocked(data.is_weekly_locked);
-    };
-  
-  // State untuk menyimpan daftar kelas beserta detail pesanannya
   const [classOrders, setClassOrders] = useState([]);
 
   useEffect(() => {
     loadInitialData();
+    checkLockStatus();
   }, []);
+  
+  const checkLockStatus = async () => {
+    const { data } = await supabase.from('order_locks').select('is_weekly_locked').limit(1).maybeSingle();
+    if (data) setIsLocked(data.is_weekly_locked);
+  };
 
   const loadInitialData = async () => {
     setLoading(true);
     try {
-      // 1. Cek siapa yang sedang Login
       const { data: { user } } = await supabase.auth.getUser();
       let currentSatdik = '';
       
       if (user) {
-        // Ambil data profil untuk mengetahui Satdik/Unit Wakasis ini
         const { data: profile } = await supabase.from('profiles').select('satdik_id').eq('id', user.id).single();
         currentSatdik = profile?.satdik_id || '';
         setSatdikName(currentSatdik || 'Semua Unit');
       }
 
-      // 2. Tarik data siswa dari database berdasarkan Unit/Satdik Wakasis tersebut
       let query = supabase.from('students').select('class_name');
-      if (currentSatdik) {
-         query = query.eq('satdik_id', currentSatdik);
-      }
-      const { data: students, error } = await query;
+      if (currentSatdik) query = query.eq('satdik_id', currentSatdik);
       
+      const { data: students, error } = await query;
       if (error) throw error;
 
-      // 3. Kelompokkan siswa berdasarkan Kelas untuk mendapatkan Total Siswa per kelas
       const classCounts = {};
       students.forEach(s => {
         const cName = s.class_name || 'Tanpa Kelas';
         classCounts[cName] = (classCounts[cName] || 0) + 1;
       });
 
-      // 4. Siapkan format data untuk Tabel Grid
       const initialOrders = Object.keys(classCounts).sort().map(cName => ({
         className: cName,
         totalStudents: classCounts[cName],
-        absentFasting: 0, // Input: Siswa tidak makan (Sakit/Izin/Puasa)
-        serveType: 'Kotak', // Default penyajian
-        menuRequest: 'Menu Standar' // Default menu
+        absentFasting: 0,
+        serveType: 'Kotak', 
+        menuRequest: '' 
       }));
 
       setClassOrders(initialOrders);
     } catch (error) {
-      alert("Gagal memuat data kelas dari database: " + error.message);
+      alert("Gagal memuat data kelas: " + error.message);
     } finally {
       setLoading(false);
     }
   };
 
-  // Fungsi untuk mengubah nilai di baris/kelas tertentu
   const handleRowChange = (index, field, value) => {
     const newOrders = [...classOrders];
     newOrders[index][field] = value;
     setClassOrders(newOrders);
   };
 
-  // Fungsi sakti: Menerapkan 1 pilihan ke SEMUA kelas (Biar Wakasis tidak capek klik)
   const handleBatchApply = (field, value) => {
-    const newOrders = classOrders.map(order => ({...order, [field]: value}));
+    if (value === 'IGNORE') return;
+    const finalValue = value === 'CLEAR' ? '' : value;
+    const newOrders = classOrders.map(order => ({...order, [field]: finalValue}));
     setClassOrders(newOrders);
   };
 
-  // Menghitung Grand Total Porsi Bersih
   const calculateGrandTotal = () => {
     return classOrders.reduce((sum, row) => sum + Math.max(0, row.totalStudents - row.absentFasting), 0);
   };
@@ -93,39 +80,35 @@ export default function WakasisOrder() {
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (!orderDate) return alert("Pilih tanggal pesanan terlebih dahulu!");
-    
-    // Cegah order jika total porsi 0
-    const finalNetto = calculateGrandTotal();
-    if (finalNetto <= 0) return alert("Tidak ada porsi yang dipesan. Silakan cek angka Anda.");
-
     setSubmitting(true);
     
     try {
-      // 1. Ambil ID user yang sedang Login
       const { data: { user } } = await supabase.auth.getUser();
-      if (!user) throw new Error("Anda belum login!");
+      
+      const validOrders = classOrders.filter(row => Math.max(0, row.totalStudents - row.absentFasting) > 0);
+      
+      if (validOrders.length === 0) {
+        setSubmitting(false);
+        return alert("Tidak ada porsi yang dipesan. Silakan cek angka Anda.");
+      }
 
-      // 2. Siapkan paket data untuk dikirim ke Supabase
-      const payload = {
+      const payloads = validOrders.map(row => ({
         order_date: orderDate,
         satdik_id: satdikName,
-        total_netto: finalNetto,
-        // Kita ambil jenis penyajian kelas pertama sebagai "Mayoritas" penyajian (untuk referensi cepat)
-        serve_type: classOrders[0]?.serveType || 'Kotak', 
+        class_name: row.className,
+        total_netto: Math.max(0, row.totalStudents - row.absentFasting),
+        serve_type: row.serveType,
+        special_request: row.menuRequest, 
         status: 'Menunggu',
         user_id: user.id
-      };
+      }));
 
-      // 3. Tembak data ke tabel 'orders'
-      const { error } = await supabase.from('orders').insert([payload]);
-
+      const { error } = await supabase.from('orders').insert(payloads);
       if (error) throw error;
 
-      // 4. Berikan respon sukses
-      alert(`Berhasil! Pesanan katering Matrix sejumlah ${finalNetto} porsi untuk tanggal ${orderDate} telah terkirim.`);
+      alert(`Berhasil! Rincian pesanan untuk tanggal ${orderDate} telah dikirim ke Dapur Pusat.`);
       
-      // 5. Reset form (kembalikan ke default)
-      const resetOrders = classOrders.map(o => ({...o, absentFasting: 0, serveType: 'Kotak', menuRequest: 'Menu Standar'}));
+      const resetOrders = classOrders.map(o => ({...o, absentFasting: 0, serveType: 'Kotak', menuRequest: ''}));
       setClassOrders(resetOrders);
       setOrderDate('');
       
@@ -140,7 +123,7 @@ export default function WakasisOrder() {
     <WakasisLayout title="Pesanan Katering Dinamis">
       <div className="bg-white p-8 rounded-[2rem] shadow-sm shadow-slate-200/50 border border-white/60 flex flex-col">
         
-        {/* HEADER: Tanggal & Info Unit */}
+        {/* HEADER */}
         <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-8 gap-6 border-b border-slate-100 pb-8">
           <div>
             <h3 className="text-2xl font-bold text-slate-800 tracking-tight">Formulir Pesanan Harian</h3>
@@ -163,20 +146,20 @@ export default function WakasisOrder() {
           <span className="text-xs font-extrabold text-slate-400 uppercase tracking-widest">Terapkan ke Semua Kelas:</span>
           
           <select 
-            onChange={(e) => handleBatchApply('serveType', e.target.value)}
+            onChange={(e) => { handleBatchApply('serveType', e.target.value); e.target.value = 'IGNORE'; }}
             className="px-3 py-2 bg-white border border-slate-200 rounded-xl text-sm font-bold text-slate-600 outline-none"
           >
-            <option value="">-- Ubah Penyajian --</option>
+            <option value="IGNORE">-- Ubah Penyajian --</option>
             <option value="Kotak">Semua Kotak</option>
             <option value="Prasmanan">Semua Prasmanan</option>
           </select>
 
           <select 
-            onChange={(e) => handleBatchApply('menuRequest', e.target.value)}
+            onChange={(e) => { handleBatchApply('menuRequest', e.target.value); e.target.value = 'IGNORE'; }}
             className="px-3 py-2 bg-white border border-slate-200 rounded-xl text-sm font-bold text-slate-600 outline-none"
           >
-            <option value="">-- Ubah Menu --</option>
-            <option value="Menu Standar">Semua Menu Standar</option>
+            <option value="IGNORE">-- Ubah Menu / Catatan --</option>
+            <option value="CLEAR">Kosongkan Semua Catatan</option>
             <option value="Nasi Kebuli">Semua Nasi Kebuli</option>
             <option value="Nasi Kuning">Semua Nasi Kuning</option>
           </select>
@@ -192,7 +175,7 @@ export default function WakasisOrder() {
                 <th className="p-4 text-[10px] font-extrabold text-slate-400 uppercase tracking-widest border-b border-slate-100 text-center">Tdk Makan<br/>(Sakit/Puasa)</th>
                 <th className="p-4 text-[10px] font-extrabold text-slate-400 uppercase tracking-widest border-b border-slate-100 text-center">Porsi<br/>Bersih</th>
                 <th className="p-4 text-[10px] font-extrabold text-slate-400 uppercase tracking-widest border-b border-slate-100">Tipe Penyajian</th>
-                <th className="p-4 text-[10px] font-extrabold text-slate-400 uppercase tracking-widest border-b border-slate-100">Request Menu</th>
+                <th className="p-4 text-[10px] font-extrabold text-slate-400 uppercase tracking-widest border-b border-slate-100">Catatan / Instruksi Khusus</th>
               </tr>
             </thead>
             <tbody>
@@ -205,17 +188,14 @@ export default function WakasisOrder() {
                   const netto = Math.max(0, row.totalStudents - row.absentFasting);
                   return (
                     <tr key={index} className="group hover:bg-slate-50/50 transition-colors">
-                      {/* Nama Kelas */}
                       <td className="p-4 border-b border-slate-50 group-last:border-0">
                         <span className="bg-indigo-100 text-indigo-700 px-3 py-1.5 rounded-lg text-sm font-black uppercase tracking-wider">{row.className}</span>
                       </td>
                       
-                      {/* Total Siswa (Read Only) */}
                       <td className="p-4 text-center border-b border-slate-50 group-last:border-0">
                         <span className="text-lg font-bold text-slate-800">{row.totalStudents}</span>
                       </td>
                       
-                      {/* Input: Sakit / Puasa */}
                       <td className="p-4 text-center border-b border-slate-50 group-last:border-0">
                         <input 
                           type="number" min="0" max={row.totalStudents}
@@ -225,12 +205,10 @@ export default function WakasisOrder() {
                         />
                       </td>
 
-                      {/* Kalkulasi: Porsi Bersih */}
                       <td className="p-4 text-center border-b border-slate-50 group-last:border-0">
                         <span className="text-xl font-black text-slate-800">{netto}</span>
                       </td>
 
-                      {/* Dropdown: Tipe Penyajian */}
                       <td className="p-4 border-b border-slate-50 group-last:border-0">
                         <select 
                           value={row.serveType}
@@ -242,17 +220,16 @@ export default function WakasisOrder() {
                         </select>
                       </td>
 
-                      {/* Input/Dropdown: Request Menu Khusus */}
+                      {/* --- PERBAIKAN: Memberikan min-w-[300px] dan mengecilkan teks placeholder --- */}
                       <td className="p-4 border-b border-slate-50 group-last:border-0">
                         <input 
                           type="text" list="menu-options"
                           value={row.menuRequest}
                           onChange={(e) => handleRowChange(index, 'menuRequest', e.target.value)}
-                          className="w-full px-3 py-2 bg-slate-50 border-none rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none font-bold text-slate-700 text-sm"
-                          placeholder="Ketik menu..."
+                          className="w-full min-w-[280px] px-3 py-2 bg-slate-50 border-none rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none font-bold text-slate-700 text-sm placeholder:text-xs placeholder:font-medium placeholder:text-slate-400"
+                          placeholder="Contoh: Kirim jam 08.00 ke Monas / Nasi Kuning"
                         />
                         <datalist id="menu-options">
-                          <option value="Menu Standar" />
                           <option value="Nasi Kebuli" />
                           <option value="Nasi Kuning" />
                           <option value="Menu Alergi Telur" />
@@ -266,7 +243,7 @@ export default function WakasisOrder() {
           </table>
         </div>
 
-        {/* FOOTER: Grand Total & Tombol Kirim */}
+        {/* FOOTER */}
         <div className="mt-auto pt-6 border-t border-slate-100 flex flex-col md:flex-row justify-between items-center gap-6">
           <div className="flex items-center gap-4">
             <div className="w-12 h-12 rounded-2xl bg-indigo-600 flex items-center justify-center text-white text-xl shadow-lg shadow-indigo-600/30">🍲</div>
@@ -277,18 +254,18 @@ export default function WakasisOrder() {
           </div>
 
           {isLocked ? (
-            <div className="mt-8 bg-rose-50 p-6 rounded-2xl border border-rose-200 text-center shadow-sm max-w-xl mx-auto">
+            <div className="mt-8 bg-rose-50 p-6 rounded-2xl border border-rose-200 text-center shadow-sm max-w-xl mx-auto flex-1">
               <span className="text-3xl mb-2 block">🔐</span>
-              <p className="text-sm font-bold text-rose-600 uppercase tracking-widest">Akses Pesanan Pekanan Ditutup</p>
-              <p className="text-xs text-rose-500 font-medium mt-2">Dapur Pusat sudah merekap pesanan pekan ini. Anda tidak dapat melakukan perubahan data. Silakan hubungi Koordinator Pantry.</p>
+              <p className="text-sm font-bold text-rose-600 uppercase tracking-widest">Akses Pesanan Ditutup</p>
+              <p className="text-xs text-rose-500 font-medium mt-2">Dapur Pusat sudah merekap pesanan. Anda tidak dapat melakukan perubahan data. Silakan hubungi Koordinator Pantry.</p>
             </div>
           ) : (
-            <div className="mt-8 flex justify-end">
+            <div className="mt-8 flex justify-end flex-1">
               <button 
                 onClick={handleSubmit} disabled={submitting}
                 className="px-8 py-4 bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 text-white rounded-2xl font-bold shadow-lg shadow-blue-600/30 transition flex items-center gap-2"
               >
-                {submitting ? "Menyimpan Data..." : "💾 Simpan & Ajukan Pesanan Pekanan"}
+                {submitting ? "Menyimpan Data..." : "💾 Simpan & Ajukan Pesanan"}
               </button>
             </div>
           )}
