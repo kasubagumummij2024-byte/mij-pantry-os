@@ -4,6 +4,7 @@ import AdminLayout from '../components/AdminLayout';
 
 export default function AdminExtras() {
   const [recordDate, setRecordDate] = useState('');
+  const [isLocked, setIsLocked] = useState(false); // STATE BARU: Untuk menyimpan status gembok
   const [formData, setFormData] = useState({
     tamu: 0,
     pekerja_lepas: 0,
@@ -11,10 +12,21 @@ export default function AdminExtras() {
   });
   const [loading, setLoading] = useState(false);
 
-  // Jika tanggal berubah, cek apakah sudah ada data di database
+  // Jika tanggal berubah, cek apakah sudah ada data di database dan cek status gembok
   useEffect(() => {
-    if (recordDate) fetchExistingData();
+    if (recordDate) {
+      fetchExistingData();
+      checkLockStatus(); // Cek gembok tiap kali ganti tanggal
+    } else {
+      setIsLocked(false);
+    }
   }, [recordDate]);
+
+  // FUNGSI BARU: Mengecek status gembok harian dari Dapur Pusat
+  const checkLockStatus = async () => {
+    const { data } = await supabase.from('order_locks').select('is_daily_locked').limit(1).maybeSingle();
+    if (data) setIsLocked(data.is_daily_locked);
+  };
 
   const fetchExistingData = async () => {
     const { data } = await supabase
@@ -30,7 +42,6 @@ export default function AdminExtras() {
         snack_request: data.snack_request || ''
       });
     } else {
-      // Reset jika belum ada data di tanggal tersebut
       setFormData({ tamu: 0, pekerja_lepas: 0, snack_request: '' });
     }
   };
@@ -41,6 +52,15 @@ export default function AdminExtras() {
     
     setLoading(true);
     try {
+      // --- 🚨 SATPAM PENJAGA PINTU TERAKHIR (REAL-TIME CHECK) ---
+      const { data: lockCheck } = await supabase.from('order_locks').select('is_daily_locked').limit(1).maybeSingle();
+      if (lockCheck && lockCheck.is_daily_locked) {
+        setIsLocked(true); // Langsung ubah tampilan UI jadi tergembok
+        setLoading(false);
+        return alert("⛔ MAAF! Dapur Pusat baru saja menutup form harian. Data Tamu & Pekerja gagal disimpan.");
+      }
+      // ----------------------------------------------------------
+
       const { error } = await supabase
         .from('daily_extras')
         .upsert({ 
@@ -54,10 +74,8 @@ export default function AdminExtras() {
       
       alert(`Berhasil! Data Tamu & Request Rapat untuk tanggal ${recordDate} telah dikirim ke Dapur.`);
       
-      // --- TUKANG BERSIH-BERSIHNYA DI SINI ---
-      setRecordDate(''); // Mengosongkan tanggal
-      setFormData({ tamu: 0, pekerja_lepas: 0, snack_request: '' }); // Mengosongkan angka dan teks
-      // ---------------------------------------
+      setRecordDate(''); 
+      setFormData({ tamu: 0, pekerja_lepas: 0, snack_request: '' }); 
 
     } catch (error) {
       alert("Gagal menyimpan: " + error.message);
@@ -120,14 +138,25 @@ export default function AdminExtras() {
             ></textarea>
           </div>
 
-          <div className="pt-4">
-            <button 
-              type="submit" disabled={loading}
-              className="w-full py-4 bg-slate-800 hover:bg-slate-700 disabled:bg-slate-300 text-white rounded-2xl transition font-bold text-sm shadow-md"
-            >
-              {loading ? "Menyimpan Data..." : "Kirim Instruksi ke Dapur Pusat"}
-            </button>
+          {/* --- TOMBOL & VISUAL GEMBOK --- */}
+          <div className="pt-4 border-t border-slate-100">
+            {isLocked ? (
+              <div className="bg-rose-50 p-4 rounded-xl border border-rose-200 text-center">
+                <span className="text-2xl mb-2 block">🔐</span>
+                <p className="text-sm font-bold text-rose-600 uppercase tracking-wide">Formulir Harian Ditutup</p>
+                <p className="text-xs text-rose-500 font-medium mt-1">Dapur Pusat sedang memproses pesanan hari ini. Hubungi Koordinator Pantry untuk membuka akses.</p>
+              </div>
+            ) : (
+              <button 
+                type="submit" disabled={loading}
+                className="w-full py-4 bg-slate-800 hover:bg-slate-700 disabled:bg-slate-300 text-white rounded-2xl transition font-bold text-sm shadow-md"
+              >
+                {loading ? "Menyimpan Data..." : "Kirim Instruksi ke Dapur Pusat"}
+              </button>
+            )}
           </div>
+          {/* ------------------------------ */}
+          
         </form>
 
       </div>

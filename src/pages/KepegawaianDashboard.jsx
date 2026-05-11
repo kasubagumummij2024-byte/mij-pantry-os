@@ -18,7 +18,8 @@ export default function KepegawaianDashboard() {
   }, [recordDate]);
 
   const checkLockStatus = async () => {
-    const { data } = await supabase.from('order_locks').select('is_daily_locked').eq('id', 1).single();
+    // FIX ERROR 400 UUID: Gunakan .limit(1).maybeSingle()
+    const { data } = await supabase.from('order_locks').select('is_daily_locked').limit(1).maybeSingle();
     if (data) setIsLocked(data.is_daily_locked);
   };
 
@@ -45,6 +46,15 @@ export default function KepegawaianDashboard() {
     
     setLoading(true);
     try {
+      // --- 🚨 SATPAM PENJAGA PINTU TERAKHIR (REAL-TIME CHECK) ---
+      const { data: lockCheck } = await supabase.from('order_locks').select('is_daily_locked').limit(1).maybeSingle();
+      if (lockCheck && lockCheck.is_daily_locked) {
+        setIsLocked(true); // Langsung ubah tampilan UI jadi tergembok
+        setLoading(false);
+        return alert("⛔ MAAF! Dapur Pusat baru saja menutup form pesanan staf untuk hari ini. Data gagal disimpan.");
+      }
+      // ----------------------------------------------------------
+
       // Sama seperti Admin Extras, kita gunakan UPSERT ke tabel daily_extras
       const { error } = await supabase
         .from('daily_extras')

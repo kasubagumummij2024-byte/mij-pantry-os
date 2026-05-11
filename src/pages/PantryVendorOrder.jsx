@@ -23,10 +23,8 @@ export default function PantryVendorOrder() {
     if (data) setVendors(data);
   };
 
-  // --- FUNGSI BARU: Mengubah format YYYY-MM-DD menjadi "Senin, 11 Mei 2026" ---
   const formatTanggalIndo = (tgl) => {
     if (!tgl) return '';
-    // Tambahkan T00:00:00 agar zona waktu tidak bergeser ke hari sebelumnya
     const dateObj = new Date(tgl + 'T00:00:00'); 
     const options = { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' };
     return dateObj.toLocaleDateString('id-ID', options);
@@ -53,6 +51,9 @@ export default function PantryVendorOrder() {
       let sumBoxOverall = 0;
       let sumPrasmananOverall = 0;
       let tempDaily = {}; 
+      
+      // --- ALARM SOP: Set untuk mencatat tanggal yang belum di-Acc ---
+      let unprocessedDates = new Set();
 
       if (orders && mappings) {
         orders.forEach(order => {
@@ -61,11 +62,16 @@ export default function PantryVendorOrder() {
             matchedRule = mappings.find(m => m.target_type === 'satdik' && m.target_value === order.satdik_id);
           }
 
+          // Jika pesanan ini milik Vendor yang sedang dipilih
           if (matchedRule && matchedRule.vendor_id === selectedVendor) {
-            const tgl = order.order_date;
             
-            // Buat laci tanggal jika belum ada
-            if (!tempDaily[tgl]) tempDaily[tgl] = { box: 0, prasmanan: 0, total: 0, notes: [] }; // <--- TAMBAHKAN notes: []
+            // 🚨 PENGECEKAN DOUBLE CHECK (JABAT TANGAN)
+            if (!order.status || order.status === 'Menunggu') {
+              unprocessedDates.add(order.order_date);
+            }
+
+            const tgl = order.order_date;
+            if (!tempDaily[tgl]) tempDaily[tgl] = { box: 0, prasmanan: 0, total: 0, notes: [] };
 
             const tipe = (order.serve_type || '').toLowerCase();
             const netto = order.total_netto || 0;
@@ -78,13 +84,30 @@ export default function PantryVendorOrder() {
               sumPrasmananOverall += netto;
             }
             tempDaily[tgl].total += netto;
-          }
-          // Simpan catatan khusus jika ada (dan bukan sekadar "Menu Standar" bawaan sistem)
+            
             if (order.special_request && order.special_request.trim() !== '' && order.special_request !== 'Menu Standar') {
                tempDaily[tgl].notes.push(`- Kelas ${order.class_name}: ${order.special_request}`);
             }
+          }
         });
       }
+
+      // --- 🚨 PICU ALARM JIKA ADA YANG BELUM DI-ACC ---
+      if (unprocessedDates.size > 0) {
+        // Urutkan tanggal dan ubah formatnya ke Bahasa Indonesia agar mudah dibaca
+        const formattedUnprocessed = Array.from(unprocessedDates)
+          .sort()
+          .map(d => `👉 ${formatTanggalIndo(d)}`)
+          .join('\n');
+
+        alert(`⛔ STOP! PELANGGARAN SOP!\n\nAda pesanan Wakasis yang BELUM ANDA VERIFIKASI (Status: Menunggu) pada tanggal berikut:\n\n${formattedUnprocessed}\n\nSilakan buka menu "Rekap Harian" -> tab "Proyeksi Pekanan" dan konfirmasi/proses pesanan tersebut terlebih dahulu sebelum mengirim PO ke Vendor.`);
+        
+        setMessageFormat('');
+        setCalcResult({ box: 0, prasmanan: 0, total: 0 });
+        setLoading(false);
+        return; // Hentikan proses!
+      }
+      // -----------------------------------------------
 
       const grandTotal = sumBoxOverall + sumPrasmananOverall;
       setCalcResult({ box: sumBoxOverall, prasmanan: sumPrasmananOverall, total: grandTotal });
@@ -96,22 +119,19 @@ export default function PantryVendorOrder() {
         return;
       }
 
-      // 4. Buat Draf WA Otomatis dengan Format Tanggal Indonesia (id-ID)
       const vendorData = vendors.find(v => v.id === selectedVendor);
-      
       let template = `Assalamu'alaikum Wr. Wb. *${vendorData?.brand || 'Mitra Katering'}*,\n\nBerikut adalah Surat Pesanan Resmi (PO) Katering MIJ untuk periode:\n🗓️ *${formatTanggalIndo(startDate)}* s.d *${formatTanggalIndo(endDate)}*\n\n*--- RINCIAN PESANAN HARIAN ---*\n`;
       
       Object.keys(tempDaily).sort().forEach(date => {
         const d = tempDaily[date];
         template += `\n📅 *${formatTanggalIndo(date)}*\n🍱 Format Box: *${d.box} Porsi*\n🍲 Format Prasmanan: *${d.prasmanan} Porsi*\n`;
         
-        // Cetak Catatan Khusus di WA Jika Ada
         if (d.notes.length > 0) {
           template += `⚠️ *Catatan Khusus:*\n${d.notes.join('\n')}\n`;
         }
       });
 
-      template += `\n*📦 GRAND TOTAL PERIODE INI = ${grandTotal} Porsi*\n\nSesuai dengan pemetaan yang telah ditetapkan. Mohon disiapkan dengan baik dan dikirim tepat waktu ke Dapur Pusat MIJ.\n\nTerima kasih! 🙏\n\nWassalamu'alaikum Wr. Wb.`;
+      template += `\n*📦 GRAND TOTAL PERIODE INI = ${grandTotal} Porsi*\n\nSesuai dengan pemetaan yang telah ditetapkan. Mohon disiapkan dengan baik dan dikirim tepat waktu ke Dapur Pusat MIJ.\n\nTerima kasih! 🙏`;
       
       setMessageFormat(template);
     } catch (error) {

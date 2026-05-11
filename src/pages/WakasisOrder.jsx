@@ -83,6 +83,15 @@ export default function WakasisOrder() {
     setSubmitting(true);
     
     try {
+      // --- 🚨 SATPAM PENJAGA PINTU TERAKHIR (REAL-TIME CHECK) ---
+      const { data: lockCheck } = await supabase.from('order_locks').select('is_weekly_locked').limit(1).maybeSingle();
+      if (lockCheck && lockCheck.is_weekly_locked) {
+        setIsLocked(true); // Update tampilan UI langsung
+        setSubmitting(false);
+        return alert("⛔ MAAF! Dapur Pusat baru saja menutup akses pesanan. Data Anda tidak dapat dikirim.");
+      }
+      // ----------------------------------------------------------
+
       const { data: { user } } = await supabase.auth.getUser();
       
       const validOrders = classOrders.filter(row => Math.max(0, row.totalStudents - row.absentFasting) > 0);

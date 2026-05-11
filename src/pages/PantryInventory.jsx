@@ -3,204 +3,317 @@ import { supabase } from '../lib/supabase';
 import PantryLayout from '../components/PantryLayout';
 
 export default function PantryInventory() {
+  const [activeTab, setActiveTab] = useState('stok'); // Tab Navigasi
   const [items, setItems] = useState([]);
+  const [loans, setLoans] = useState([]); // Data Peminjaman Aktif
+  const [pramubaktiList, setPramubaktiList] = useState([]);
   const [loading, setLoading] = useState(true);
+
+  // Form Tambah Item Baru
+  const [newItem, setNewItem] = useState({ name: '', unit: '', item_type: 'Habis Pakai' });
+
+  // Filter & Pagination (Tab Stok)
+  const [searchQuery, setSearchQuery] = useState('');
+  const [filterType, setFilterType] = useState('');
+  const [currentPage, setCurrentPage] = useState(1);
+  const itemsPerPage = 6;
+
+  // State Modal Transaksi & Edit
+  const [modal, setModal] = useState({ isOpen: false, item: null, action: '', qty: '', actor: '' });
+  const [editModal, setEditModal] = useState({ isOpen: false, id: null, name: '', unit: '', item_type: '' });
   
-  // State untuk form tambah item
-  const [newItemName, setNewItemName] = useState('');
-  const [newItemUnit, setNewItemUnit] = useState('Kg');
-  const [customUnit, setCustomUnit] = useState(''); // State untuk isian manual
-  const [isAdding, setIsAdding] = useState(false);
+  // State Modal Pengembalian
+  const [returnModal, setReturnModal] = useState({ isOpen: false, loanId: null, item: null, expectedQty: 0, returnedQty: '', notes: '' });
 
   useEffect(() => {
-    fetchItems();
+    fetchData();
+    fetchLoans();
+    fetchPramubakti();
   }, []);
 
-  const fetchItems = async () => {
+  const fetchData = async () => {
     setLoading(true);
-    try {
-      // HANYA tarik barang yang is_active = TRUE
-      const { data, error } = await supabase
-        .from('kitchen_inventory')
-        .select('*')
-        .eq('is_active', true)
-        .order('item_name');
-      if (error) throw error;
-      setItems(data || []);
-    } catch (error) {
-      alert("Gagal menarik data: " + error.message);
-    } finally {
-      setLoading(false);
-    }
+    const { data } = await supabase.from('kitchen_inventory').select('*').order('name', { ascending: true });
+    setItems(data || []);
+    setLoading(false);
+  };
+
+  const fetchLoans = async () => {
+    const { data } = await supabase.from('kitchen_transactions').select('*').eq('action', 'Pinjam').eq('status', 'Dipinjam').order('created_at', { ascending: false });
+    setLoans(data || []);
+  };
+
+  const fetchPramubakti = async () => {
+    const { data } = await supabase.from('profiles').select('*').ilike('role', '%pramubakti%'); 
+    if (data) setPramubaktiList([...new Set(data.map(p => p.nama || p.name || p.full_name || p.email).filter(Boolean))]);
   };
 
   const handleAddItem = async (e) => {
     e.preventDefault();
-    if (!newItemName) return;
+    if(!newItem.name) return alert("Silakan isi Nama Barang!");
+    if(!newItem.unit) return alert("Silakan isi Satuan Ukur!");
+    try {
+      const { error } = await supabase.from('kitchen_inventory').insert([{ ...newItem, stock: 0, is_active: true }]);
+      if (error) throw error;
+      alert("✅ Berhasil! Item baru telah ditambahkan.");
+      setNewItem({ name: '', unit: '', item_type: 'Habis Pakai' });
+      fetchData();
+    } catch(err) {
+      alert("⛔ Gagal menambah barang: " + err.message);
+    }
+  };
+
+  const handleDeactivate = async (id, name) => {
+    if (!window.confirm(`Nonaktifkan barang "${name}"?`)) return;
+    try {
+      await supabase.from('kitchen_inventory').update({ is_active: false }).eq('id', id);
+      alert("✅ Barang berhasil disembunyikan!");
+      fetchData();
+    } catch(err) {
+      alert("⛔ Gagal menonaktifkan: " + err.message);
+    }
+  };
+
+  const handleUpdateItem = async (e) => {
+    e.preventDefault();
+    try {
+      await supabase.from('kitchen_inventory').update({ name: editModal.name, unit: editModal.unit, item_type: editModal.item_type }).eq('id', editModal.id);
+      alert("✅ Data barang berhasil diupdate!");
+      setEditModal({ isOpen: false, id: null, name: '', unit: '', item_type: '' });
+      fetchData();
+    } catch(err) {
+      alert("⛔ Gagal update barang: " + err.message);
+    }
+  };
+
+  // --- INI DIA FUNGSI YANG HILANG KAWAN! ---
+  const openModal = (item, action) => {
+    setModal({ isOpen: true, item, action, qty: '', actor: '' });
+  };
+  // ------------------------------------------
+
+  const submitTransaction = async (e) => {
+    e.preventDefault();
+    const parsedQty = parseFloat(modal.qty);
+    if (!parsedQty || parsedQty <= 0) return alert("Jumlah tidak valid!");
     
-    // Tentukan satuan akhir (Dropdown atau Manual)
-    const finalUnit = newItemUnit === 'Lainnya' ? customUnit : newItemUnit;
-    if (!finalUnit) return alert("Satuan barang wajib diisi!");
-
-    setIsAdding(true);
     try {
-      const { error } = await supabase.from('kitchen_inventory').insert([{ 
-        item_name: newItemName, 
-        unit: finalUnit, 
-        qty: 0, 
-        status: 'Habis',
-        is_active: true
+      let newStock = parseFloat(modal.item.stock || 0);
+      newStock = (modal.action === 'Pakai' || modal.action === 'Pinjam') ? newStock - parsedQty : newStock + parsedQty;
+
+      const { error: invErr } = await supabase.from('kitchen_inventory').update({ stock: newStock }).eq('id', modal.item.id);
+      if (invErr) throw invErr;
+
+      const { error: trxErr } = await supabase.from('kitchen_transactions').insert([{
+        item_id: modal.item.id, 
+        item_name: modal.item.name || 'Tanpa Nama', 
+        action: modal.action, 
+        qty: parsedQty, 
+        actor_name: modal.actor || 'Dapur Pusat',
+        status: modal.action === 'Pinjam' ? 'Dipinjam' : 'Selesai'
       }]);
-      if (error) throw error;
-      
-      setNewItemName('');
-      setNewItemUnit('Kg');
-      setCustomUnit('');
-      fetchItems();
-    } catch (error) {
-      alert("Gagal menambah barang: " + error.message);
-    } finally {
-      setIsAdding(false);
+      if (trxErr) throw trxErr;
+
+      alert(`✅ Berhasil mencatat ${modal.action} barang!`);
+      setModal({ isOpen: false, item: null, action: '', qty: '', actor: '' });
+      fetchData(); fetchLoans();
+    } catch(err) {
+      alert("⛔ Gagal melakukan transaksi: " + err.message);
     }
   };
 
-  const handleMutation = async (itemId, currentQty, type, inputQty, notes) => {
-    const mutQty = parseFloat(inputQty);
-    if (!mutQty || mutQty <= 0) return alert("Masukkan angka yang valid!");
-    if (type === 'OUT' && mutQty > currentQty) return alert("Gagal: Stok tidak mencukupi!");
-
-    const newTotalQty = type === 'IN' ? currentQty + mutQty : currentQty - mutQty;
-    let newStatus = 'Aman';
-    if (newTotalQty === 0) newStatus = 'Habis';
-    else if (newTotalQty <= 5) newStatus = 'Menipis';
+  const submitReturn = async (e) => {
+    e.preventDefault();
+    const retQty = parseFloat(returnModal.returnedQty);
+    if (retQty < 0) return alert("Jumlah tidak boleh minus!");
 
     try {
-      await supabase.from('kitchen_transactions').insert([{ item_id: itemId, type: type, qty: mutQty, notes: notes }]);
-      await supabase.from('kitchen_inventory').update({ qty: newTotalQty, status: newStatus, last_updated: new Date().toISOString() }).eq('id', itemId);
-      fetchItems(); 
-    } catch (error) {
-      alert("Terjadi kesalahan sistem: " + error.message);
+      let newStock = parseFloat(returnModal.item.stock || 0) + retQty;
+      await supabase.from('kitchen_inventory').update({ stock: newStock }).eq('id', returnModal.item.id);
+
+      await supabase.from('kitchen_transactions').update({
+        status: 'Selesai',
+        returned_qty: retQty,
+        notes: returnModal.notes || (retQty < returnModal.expectedQty ? `Kurang/Rusak ${returnModal.expectedQty - retQty}` : 'Lengkap')
+      }).eq('id', returnModal.loanId);
+
+      alert("✅ Pengembalian berhasil dicatat!");
+      setReturnModal({ isOpen: false, loanId: null, item: null, expectedQty: 0, returnedQty: '', notes: '' });
+      fetchData(); fetchLoans();
+    } catch(err) {
+      alert("⛔ Gagal mencatat pengembalian: " + err.message);
     }
   };
 
-  // FUNGSI BARU: Menonaktifkan Item (Soft Delete)
-  const handleDeactivateItem = async (id, name) => {
-    const confirmDeactivate = window.confirm(`Arsipkan "${name}"?\n\nBarang ini akan disembunyikan dari layar Dapur dan Logistik agar tidak dibelanjakan lagi, tetapi riwayat mutasinya tetap aman di sistem.`);
-    if (!confirmDeactivate) return;
-
-    try {
-      const { error } = await supabase.from('kitchen_inventory').update({ is_active: false }).eq('id', id);
-      if (error) throw error;
-      fetchItems(); // Refresh layar
-    } catch (error) {
-      alert("Gagal menonaktifkan barang: " + error.message);
-    }
-  };
+  const filteredItems = items.filter(i => i.is_active !== false && (searchQuery ? (i.name || '').toLowerCase().includes(searchQuery.toLowerCase()) : true) && (filterType ? i.item_type === filterType : true));
+  const totalPages = Math.ceil(filteredItems.length / itemsPerPage) || 1;
+  const currentData = filteredItems.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage);
 
   return (
     <PantryLayout title="Sistem Mutasi Inventaris Dapur">
-      <div className="grid grid-cols-1 xl:grid-cols-3 gap-8">
-        <div className="xl:col-span-1 space-y-6">
-          <div className="bg-orange-50 p-8 rounded-[2rem] border border-orange-100 shadow-sm">
-            <h3 className="text-lg font-bold text-orange-800 mb-2 flex items-center gap-2"><span>➕</span> Item Baru</h3>
-            <p className="text-xs text-orange-600 font-medium mb-6">Daftarkan bahan baku baru ke sistem.</p>
-            
-            <form onSubmit={handleAddItem} className="space-y-4">
-              <input type="text" required value={newItemName} onChange={(e) => setNewItemName(e.target.value)} className="w-full px-4 py-3 rounded-xl outline-none text-sm font-bold" placeholder="Nama Barang (Cth: Tusuk Sate)" />
-              
-              {/* Dropdown Satuan dengan Opsi Manual */}
-              <select value={newItemUnit} onChange={(e) => setNewItemUnit(e.target.value)} className="w-full px-4 py-3 rounded-xl outline-none text-sm font-bold bg-white">
-                <option value="Kg">Kilogram (Kg)</option>
-                <option value="Liter">Liter (L)</option>
-                <option value="Botol">Botol</option>
-                <option value="Kotak">Kotak</option>
-                <option value="Pcs">Pcs / Buah</option>
-                <option value="Ikat">Ikat</option>
-                <option value="Lainnya">Lainnya (Tulis Manual)...</option>
-              </select>
+      <datalist id="satuan-list">
+        <option value="Kg"/><option value="Liter"/><option value="Pcs"/><option value="Bungkus"/><option value="Dus"/><option value="Ikat"/><option value="Galon"/>
+      </datalist>
 
-              {/* Muncul jika "Lainnya" dipilih */}
-              {newItemUnit === 'Lainnya' && (
-                <input type="text" required value={customUnit} onChange={(e) => setCustomUnit(e.target.value)} className="w-full px-4 py-3 rounded-xl outline-none text-sm font-bold border-2 border-orange-200" placeholder="Ketik satuan manual (Cth: Karung)" autoFocus />
-              )}
+      {/* TAB NAVIGASI */}
+      <div className="flex gap-4 mb-8 border-b border-slate-200 pb-4">
+        <button onClick={() => setActiveTab('stok')} className={`px-6 py-3 rounded-xl font-bold text-sm transition ${activeTab === 'stok' ? 'bg-slate-800 text-white shadow-lg' : 'bg-white text-slate-500 hover:bg-slate-100'}`}>📦 Manajemen Stok</button>
+        <button onClick={() => setActiveTab('pinjaman')} className={`px-6 py-3 rounded-xl font-bold text-sm transition flex items-center gap-2 ${activeTab === 'pinjaman' ? 'bg-indigo-600 text-white shadow-lg shadow-indigo-600/30' : 'bg-white text-slate-500 hover:bg-slate-100'}`}>
+          📝 Daftar Peminjaman Aktif
+          {loans.length > 0 && <span className="bg-rose-500 text-white text-[10px] px-2 py-0.5 rounded-full">{loans.length}</span>}
+        </button>
+      </div>
 
-              <button type="submit" disabled={isAdding} className="w-full py-3 bg-orange-500 text-white rounded-xl font-bold text-sm mt-2">Simpan Item Baru</button>
-            </form>
-          </div>
-        </div>
-
-        <div className="xl:col-span-2">
-          <div className="bg-white p-8 rounded-[2rem] shadow-sm border border-slate-100">
-            <div className="flex justify-between items-center mb-6 border-b border-slate-100 pb-4">
-              <h3 className="text-xl font-bold text-slate-800">Catat Pemakaian & Penerimaan</h3>
-              <button onClick={fetchItems} className="text-slate-400 font-bold text-sm">↻ Refresh</button>
+      {activeTab === 'stok' && (
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-8 animate-fade-in">
+          <div className="lg:col-span-1">
+            <div className="bg-orange-50 p-8 rounded-[2rem] border border-orange-100 sticky top-8">
+              <h3 className="text-xl font-bold text-orange-800 mb-6 flex items-center gap-2"><span>➕</span> Item Baru</h3>
+              <form onSubmit={handleAddItem} className="space-y-4">
+                <div><label className="block text-[10px] font-extrabold text-orange-500 uppercase tracking-widest mb-1.5">Kategori</label><select value={newItem.item_type} onChange={e => setNewItem({...newItem, item_type: e.target.value})} className="w-full px-4 py-3 border-none outline-none focus:ring-2 focus:ring-orange-400 rounded-xl font-bold text-slate-700 text-sm"><option value="Habis Pakai">Bahan Habis Pakai</option><option value="Aset Peminjaman">Aset / Alat</option></select></div>
+                <div><label className="block text-[10px] font-extrabold text-orange-500 uppercase tracking-widest mb-1.5">Nama Barang</label><input type="text" required placeholder="Cth: Beras Pandan Wangi" value={newItem.name} onChange={e => setNewItem({...newItem, name: e.target.value})} className="w-full px-4 py-3 border-none outline-none focus:ring-2 focus:ring-orange-400 rounded-xl font-bold text-slate-700 text-sm" /></div>
+                <div><label className="block text-[10px] font-extrabold text-orange-500 uppercase tracking-widest mb-1.5">Satuan</label><input type="text" required list="satuan-list" placeholder="Pilih atau ketik satuan..." value={newItem.unit} onChange={e => setNewItem({...newItem, unit: e.target.value})} className="w-full px-4 py-3 border-none outline-none focus:ring-2 focus:ring-orange-400 rounded-xl font-bold text-slate-700 text-sm" /></div>
+                <button type="submit" className="w-full py-4 mt-2 bg-orange-500 hover:bg-orange-600 text-white rounded-xl font-bold shadow-lg shadow-orange-500/30 transition active:scale-95">Simpan Item Baru</button>
+              </form>
             </div>
-            {loading ? <p className="text-center py-8 text-slate-400">Memuat...</p> : (
-              <div className="space-y-4">
-                {items.map((item) => (
-                  <ItemRow key={item.id} item={item} onMutate={handleMutation} onDeactivate={handleDeactivateItem} />
-                ))}
-              </div>
+          </div>
+
+          <div className="lg:col-span-2 bg-white p-8 rounded-[2rem] shadow-sm border border-slate-100">
+            <div className="flex gap-4 mb-6"><input type="text" placeholder="Cari nama barang..." value={searchQuery} onChange={(e) => {setSearchQuery(e.target.value); setCurrentPage(1);}} className="flex-1 px-4 py-2 border border-slate-200 rounded-lg text-sm font-bold text-slate-600 outline-none focus:ring-2 focus:ring-blue-500" /><select value={filterType} onChange={(e) => {setFilterType(e.target.value); setCurrentPage(1);}} className="flex-1 px-4 py-2 border border-slate-200 rounded-lg text-sm font-bold text-slate-600 outline-none focus:ring-2 focus:ring-blue-500"><option value="">Semua Kategori</option><option value="Habis Pakai">Bahan Habis Pakai</option><option value="Aset Peminjaman">Aset / Alat</option></select></div>
+            
+            <div className="space-y-4 min-h-[400px]">
+              {loading ? <p className="text-center p-8 text-slate-400 font-medium">Memuat stok...</p> : currentData.length === 0 ? <p className="text-center p-8 text-slate-400 font-medium">Barang tidak ditemukan.</p> : currentData.map(item => (
+                <div key={item.id} className="flex flex-col lg:flex-row justify-between items-center bg-white border border-slate-200 p-4 rounded-2xl hover:border-orange-300 transition-all gap-4">
+                  <div className="flex items-center gap-4 w-full lg:w-auto">
+                    <div className="min-w-[48px] h-12 bg-slate-50 rounded-xl flex items-center justify-center text-2xl border border-slate-100">{item.item_type === 'Habis Pakai' ? '📦' : '🍽️'}</div>
+                    <div>
+                      <p className="font-bold text-slate-800 text-lg leading-tight">{item.name || <span className="text-rose-500 italic text-sm">⚠ Belum Ada Nama</span>}</p>
+                      <span className={`px-2 py-0.5 rounded text-[10px] font-black uppercase tracking-widest ${item.item_type === 'Habis Pakai' ? 'bg-amber-100 text-amber-700' : 'bg-indigo-100 text-indigo-700'}`}>{item.item_type}</span>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-4 w-full lg:w-auto justify-between lg:justify-end">
+                    <div className="text-center min-w-[80px]">
+                      <p className={`text-3xl font-black ${item.stock <= 0 ? 'text-rose-500' : 'text-slate-800'}`}>{parseFloat(item.stock)}</p>
+                      <p className="text-xs font-bold text-slate-400 uppercase">{item.unit}</p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      {item.item_type === 'Habis Pakai' ? (
+                        <><button onClick={() => openModal(item, 'Pakai')} className="px-3 py-2 bg-rose-50 hover:bg-rose-100 text-rose-600 font-bold text-xs rounded-lg border border-rose-200 transition">− Pakai</button><button onClick={() => openModal(item, 'Terima')} className="px-3 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-600 font-bold text-xs rounded-lg border border-emerald-200 transition">+ Terima</button></>
+                      ) : (
+                        <button onClick={() => openModal(item, 'Pinjam')} className="px-3 py-2 bg-indigo-50 hover:bg-indigo-100 text-indigo-600 font-bold text-xs rounded-lg border border-indigo-200 transition">📤 Pinjamkan</button>
+                      )}
+                      <div className="w-px h-8 bg-slate-200 mx-1"></div>
+                      <button onClick={() => setEditModal({isOpen: true, ...item, unit: item.unit || ''})} className="w-9 h-9 flex items-center justify-center bg-white border border-slate-200 text-slate-500 hover:bg-blue-50 hover:text-blue-600 rounded-lg transition">✏️</button>
+                      <button onClick={() => handleDeactivate(item.id, item.name)} className="w-9 h-9 flex items-center justify-center bg-white border border-slate-200 text-slate-400 hover:bg-slate-100 hover:text-slate-600 rounded-lg transition">🚫</button>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+            
+            {totalPages > 1 && (
+              <div className="flex justify-between items-center mt-6 pt-4 border-t border-slate-100"><button onClick={() => setCurrentPage(p => Math.max(1, p - 1))} disabled={currentPage===1} className="px-4 py-2 bg-slate-50 hover:bg-slate-100 text-xs font-bold rounded-lg disabled:opacity-50">← Prev</button><span className="text-xs font-bold text-slate-400">Hal {currentPage} / {totalPages}</span><button onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))} disabled={currentPage===totalPages} className="px-4 py-2 bg-slate-50 hover:bg-slate-100 text-xs font-bold rounded-lg disabled:opacity-50">Next →</button></div>
             )}
           </div>
         </div>
-      </div>
-    </PantryLayout>
-  );
-}
+      )}
 
-function ItemRow({ item, onMutate, onDeactivate }) {
-  const [activeTab, setActiveTab] = useState(null);
-  const [inputQty, setInputQty] = useState('');
-  const [notes, setNotes] = useState('');
-
-  const executeMutation = async (type) => {
-    await onMutate(item.id, item.qty, type, inputQty, notes);
-    setActiveTab(null); setInputQty(''); setNotes('');
-  };
-
-  return (
-    <div className="p-4 rounded-2xl border border-slate-200 bg-slate-50 hover:shadow-md transition duration-300">
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-        
-        <div className="flex-1 flex items-center gap-4">
-          <div className="w-12 h-12 bg-white rounded-xl flex items-center justify-center text-xl shadow-sm border border-slate-100">
-            {item.item_name.includes('Beras') ? '🌾' : item.item_name.includes('Minyak') ? '🛢️' : '📦'}
-          </div>
-          <div>
-            <h4 className="font-bold text-slate-800 text-lg">{item.item_name}</h4>
-            <span className={`text-[10px] px-2 py-0.5 rounded font-bold uppercase tracking-widest ${item.status === 'Habis' ? 'bg-rose-100 text-rose-600' : item.status === 'Menipis' ? 'bg-amber-100 text-amber-600' : 'bg-emerald-100 text-emerald-600'}`}>
-              {item.status}
-            </span>
-          </div>
-        </div>
-
-        <div className="text-center px-6">
-          <p className="text-3xl font-black text-slate-800 leading-none">{item.qty} <span className="text-sm text-slate-400 ml-1">{item.unit}</span></p>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <button onClick={() => setActiveTab(activeTab === 'OUT' ? null : 'OUT')} className="px-4 py-3 rounded-xl font-bold text-xs bg-rose-100 text-rose-600 hover:bg-rose-200">➖ Pakai</button>
-          <button onClick={() => setActiveTab(activeTab === 'IN' ? null : 'IN')} className="px-4 py-3 rounded-xl font-bold text-xs bg-emerald-100 text-emerald-600 hover:bg-emerald-200">➕ Terima</button>
-          
-          <div className="w-px h-8 bg-slate-300 mx-1"></div>
-          {/* Tombol Arsip (Soft Delete) */}
-          <button onClick={() => onDeactivate(item.id, item.item_name)} className="px-3 py-3 rounded-xl bg-slate-200 text-slate-500 hover:bg-slate-700 hover:text-white transition group" title="Nonaktifkan Barang">
-            <span className="text-sm">⛔</span>
-          </button>
-        </div>
-      </div>
-
-      {activeTab && (
-        <div className={`mt-4 p-4 rounded-xl flex flex-col md:flex-row gap-4 border ${activeTab === 'IN' ? 'bg-emerald-50 border-emerald-100' : 'bg-rose-50 border-rose-100'}`}>
-          <div className="flex items-center bg-white rounded-xl border border-slate-200 flex-1 md:max-w-[150px]">
-             <input type="number" min="0.1" step="0.1" value={inputQty} onChange={(e) => setInputQty(e.target.value)} placeholder="Angka" className="w-full px-3 py-2 outline-none font-bold text-slate-700 text-center" />
-             <span className="px-3 py-2 bg-slate-100 text-xs font-bold text-slate-500 uppercase border-l">{item.unit}</span>
-          </div>
-          <input type="text" value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Catatan Mutasi" className="flex-1 px-4 py-2 outline-none rounded-xl text-sm font-medium border border-slate-200" />
-          <button onClick={() => executeMutation(activeTab)} className="px-6 py-2 rounded-xl text-white font-bold text-sm bg-slate-800 hover:bg-slate-700">Simpan Mutasi</button>
+      {/* TAB BUKU PEMINJAMAN */}
+      {activeTab === 'pinjaman' && (
+        <div className="bg-white p-8 rounded-[2rem] shadow-sm border border-slate-100 animate-fade-in min-h-[500px]">
+          <h3 className="text-xl font-bold text-slate-800 mb-6">Daftar Aset yang Sedang Dipinjam</h3>
+          {loans.length === 0 ? (
+            <div className="text-center p-12 text-slate-400"><span className="text-6xl mb-4 block animate-bounce">☕</span><p className="font-bold">Semua aset aman. Tidak ada yang sedang dipinjam.</p></div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead><tr><th className="p-4 text-[10px] font-extrabold text-slate-400 uppercase border-b border-slate-100">Tanggal & Waktu</th><th className="p-4 text-[10px] font-extrabold text-slate-400 uppercase border-b border-slate-100">Nama Peminjam</th><th className="p-4 text-[10px] font-extrabold text-slate-400 uppercase border-b border-slate-100">Barang Pinjaman</th><th className="p-4 text-[10px] font-extrabold text-slate-400 uppercase border-b border-slate-100 text-center">Jumlah</th><th className="p-4 text-[10px] font-extrabold text-slate-400 uppercase border-b border-slate-100 text-right">Aksi</th></tr></thead>
+                <tbody>
+                  {loans.map(loan => (
+                    <tr key={loan.id} className="hover:bg-slate-50 transition">
+                      <td className="p-4 text-xs font-bold text-slate-500">{new Date(loan.created_at).toLocaleString('id-ID')}</td>
+                      <td className="p-4 font-bold text-indigo-700">{loan.actor_name}</td>
+                      <td className="p-4 font-bold text-slate-800">{loan.item_name}</td>
+                      <td className="p-4 font-black text-center text-rose-500 text-lg">{parseFloat(loan.qty)}</td>
+                      <td className="p-4 text-right">
+                        <button onClick={() => setReturnModal({ isOpen: true, loanId: loan.id, item: items.find(i => i.id === loan.item_id), expectedQty: parseFloat(loan.qty), returnedQty: parseFloat(loan.qty), notes: '' })} className="px-4 py-2 bg-teal-500 hover:bg-teal-600 text-white font-bold text-xs rounded-xl shadow-md shadow-teal-500/30 transition active:scale-95">Terima Pengembalian</button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
       )}
-    </div>
+
+      {/* MODAL TRANSAKSI (PAKAI/TERIMA/PINJAM) */}
+      {modal.isOpen && (
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center z-50 p-4 animate-fade-in">
+          <div className="bg-white rounded-[2rem] w-full max-w-sm overflow-hidden shadow-2xl border border-white/20">
+            <div className={`p-6 text-white ${modal.action === 'Pakai' ? 'bg-rose-500' : modal.action === 'Terima' ? 'bg-emerald-500' : 'bg-indigo-500'}`}><h3 className="text-xl font-black uppercase tracking-widest">{modal.action} Barang</h3><p className="text-sm font-medium opacity-90">{modal.item.name}</p></div>
+            <form onSubmit={submitTransaction} className="p-8 space-y-5">
+              <div>
+                <label className="block text-xs font-extrabold text-slate-400 uppercase tracking-widest mb-2">Jumlah {modal.action} ({modal.item.unit})</label>
+                <input type="number" step="any" min="0.01" required value={modal.qty} onChange={e => setModal({...modal, qty: e.target.value})} placeholder="Cth: 1.5 atau 0.25" className="w-full text-center text-4xl font-black px-4 py-4 bg-slate-50 border border-slate-200 rounded-2xl outline-none focus:ring-4 focus:ring-blue-500/20 text-slate-800 transition placeholder:text-base placeholder:font-medium placeholder:text-slate-400" />
+              </div>
+              {modal.action === 'Pinjam' && (
+                <div>
+                  <label className="block text-xs font-extrabold text-slate-400 uppercase tracking-widest mb-2">Peminjam (Pramubakti)</label>
+                  <input type="text" required list="staff-list" value={modal.actor} onChange={e => setModal({...modal, actor: e.target.value})} placeholder="Pilih atau ketik nama..." className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl outline-none focus:ring-2 focus:ring-indigo-500 font-bold text-slate-700 text-sm" />
+                  <datalist id="staff-list">{pramubaktiList.map((nama, i) => <option key={i} value={nama} />)}</datalist>
+                </div>
+              )}
+              <div className="flex gap-3 pt-4 border-t border-slate-100">
+                <button type="button" onClick={() => setModal({isOpen: false, item: null, action: '', qty: '', actor: ''})} className="flex-1 py-3 bg-slate-100 hover:bg-slate-200 text-slate-500 font-bold text-sm rounded-xl transition">Batal</button>
+                <button type="submit" className={`flex-1 py-3 text-white font-bold text-sm rounded-xl shadow-md transition ${modal.action === 'Pakai' ? 'bg-rose-500 hover:bg-rose-600' : modal.action === 'Terima' ? 'bg-emerald-500 hover:bg-emerald-600' : 'bg-indigo-500 hover:bg-indigo-600'}`}>Simpan</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL PENGEMBALIAN & CATATAN SELISIH */}
+      {returnModal.isOpen && (
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center z-50 p-4 animate-fade-in">
+          <div className="bg-white rounded-[2rem] w-full max-w-md overflow-hidden shadow-2xl border border-white/20">
+            <div className="p-6 bg-teal-500 text-white"><h3 className="text-xl font-black uppercase tracking-widest">Terima Pengembalian</h3><p className="text-sm font-medium opacity-90">Target Kembali: {returnModal.expectedQty} {returnModal.item?.unit}</p></div>
+            <form onSubmit={submitReturn} className="p-8 space-y-5">
+              <div>
+                <label className="block text-xs font-extrabold text-slate-400 uppercase tracking-widest mb-2">Fisik yang Dikembalikan</label>
+                <input type="number" step="any" min="0" max={returnModal.expectedQty} required value={returnModal.returnedQty} onChange={e => setReturnModal({...returnModal, returnedQty: e.target.value})} className="w-full text-center text-4xl font-black p-4 bg-teal-50 border border-teal-100 outline-none focus:ring-4 focus:ring-teal-500/20 text-teal-700 rounded-2xl transition" />
+                {parseFloat(returnModal.returnedQty) < returnModal.expectedQty && <p className="text-xs text-rose-500 font-bold mt-2 text-center">⚠ Selisih kurang {returnModal.expectedQty - parseFloat(returnModal.returnedQty)} {returnModal.item?.unit}!</p>}
+              </div>
+              <div>
+                <label className="block text-xs font-extrabold text-slate-400 uppercase tracking-widest mb-2">Catatan Kerusakan (Opsional)</label>
+                <input type="text" value={returnModal.notes} onChange={e => setReturnModal({...returnModal, notes: e.target.value})} placeholder="Contoh: Pecah 1 gelas" className="w-full p-4 bg-slate-50 border border-slate-200 outline-none focus:ring-2 focus:ring-teal-500 rounded-xl font-medium text-sm text-slate-600 transition" />
+              </div>
+              <div className="flex gap-3 pt-4 border-t border-slate-100">
+                <button type="button" onClick={() => setReturnModal({isOpen: false, loanId: null, item: null, expectedQty: 0, returnedQty: '', notes: ''})} className="flex-1 py-3 bg-slate-100 hover:bg-slate-200 text-slate-500 font-bold text-sm rounded-xl transition">Batal</button>
+                <button type="submit" className="flex-1 py-3 bg-teal-500 hover:bg-teal-600 text-white font-bold text-sm rounded-xl shadow-md shadow-teal-500/30 transition">Simpan Pengembalian</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL EDIT BARANG */}
+      {editModal.isOpen && (
+        <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center z-50 p-4 animate-fade-in">
+          <div className="bg-white rounded-[2rem] w-full max-w-sm overflow-hidden shadow-2xl">
+            <div className="p-6 bg-slate-800 text-white"><h3 className="text-xl font-black uppercase tracking-widest">✏️ Edit Barang</h3></div>
+            <form onSubmit={handleUpdateItem} className="p-8 space-y-4">
+              <div><label className="block text-xs font-extrabold text-slate-400 uppercase tracking-widest mb-1.5">Nama Barang</label><input type="text" required value={editModal.name} onChange={e=>setEditModal({...editModal, name: e.target.value})} className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl outline-none focus:ring-2 focus:ring-blue-500 font-bold text-slate-700" /></div>
+              <div><label className="block text-xs font-extrabold text-slate-400 uppercase tracking-widest mb-1.5">Kategori Barang</label><select value={editModal.item_type} onChange={e=>setEditModal({...editModal, item_type: e.target.value})} className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl outline-none focus:ring-2 focus:ring-blue-500 font-bold text-slate-700"><option value="Habis Pakai">Bahan Habis Pakai</option><option value="Aset Peminjaman">Aset / Alat</option></select></div>
+              <div><label className="block text-xs font-extrabold text-slate-400 uppercase tracking-widest mb-1.5">Satuan Ukur</label><input type="text" required list="satuan-list" value={editModal.unit} onChange={e=>setEditModal({...editModal, unit: e.target.value})} className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl outline-none focus:ring-2 focus:ring-blue-500 font-bold text-slate-700" /></div>
+              <div className="flex gap-3 pt-6 mt-2 border-t border-slate-100">
+                <button type="button" onClick={() => setEditModal({isOpen: false, id: null, name: '', unit: '', item_type: ''})} className="flex-1 py-3 text-slate-500 bg-slate-100 hover:bg-slate-200 rounded-xl font-bold text-sm transition">Batal</button>
+                <button type="submit" className="flex-1 py-3 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-bold text-sm shadow-md transition">Update</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </PantryLayout>
   );
 }
