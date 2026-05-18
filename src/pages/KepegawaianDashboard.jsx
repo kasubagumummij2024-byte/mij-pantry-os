@@ -7,18 +7,17 @@ export default function KepegawaianDashboard() {
   const [isLocked, setIsLocked] = useState(false);
   const [formData, setFormData] = useState({
     pegawai_hadir: 0,
-    pegawai_izin: 0
+    pegawai_izin: 0,
+    pegawai_izin_notes: '' // <--- STATE BARU UNTUK CATATAN IZIN
   });
   const [loading, setLoading] = useState(false);
 
-  // Cek data dan status gembok setiap kali tanggal dipilih
   useEffect(() => {
     if (recordDate) fetchExistingData();
     checkLockStatus(); 
   }, [recordDate]);
 
   const checkLockStatus = async () => {
-    // FIX ERROR 400 UUID: Gunakan .limit(1).maybeSingle()
     const { data } = await supabase.from('order_locks').select('is_daily_locked').limit(1).maybeSingle();
     if (data) setIsLocked(data.is_daily_locked);
   };
@@ -26,17 +25,18 @@ export default function KepegawaianDashboard() {
   const fetchExistingData = async () => {
     const { data } = await supabase
       .from('daily_extras')
-      .select('pegawai_hadir, pegawai_izin')
+      .select('pegawai_hadir, pegawai_izin, pegawai_izin_notes') // <--- TARIK KOLOM BARU
       .eq('record_date', recordDate)
       .single();
       
     if (data) {
       setFormData({
         pegawai_hadir: data.pegawai_hadir || 0,
-        pegawai_izin: data.pegawai_izin || 0
+        pegawai_izin: data.pegawai_izin || 0,
+        pegawai_izin_notes: data.pegawai_izin_notes || '' // <--- SET KOLOM BARU
       });
     } else {
-      setFormData({ pegawai_hadir: 0, pegawai_izin: 0 });
+      setFormData({ pegawai_hadir: 0, pegawai_izin: 0, pegawai_izin_notes: '' });
     }
   };
 
@@ -46,31 +46,28 @@ export default function KepegawaianDashboard() {
     
     setLoading(true);
     try {
-      // --- 🚨 SATPAM PENJAGA PINTU TERAKHIR (REAL-TIME CHECK) ---
       const { data: lockCheck } = await supabase.from('order_locks').select('is_daily_locked').limit(1).maybeSingle();
       if (lockCheck && lockCheck.is_daily_locked) {
-        setIsLocked(true); // Langsung ubah tampilan UI jadi tergembok
+        setIsLocked(true);
         setLoading(false);
         return alert("⛔ MAAF! Dapur Pusat baru saja menutup form pesanan staf untuk hari ini. Data gagal disimpan.");
       }
-      // ----------------------------------------------------------
 
-      // Sama seperti Admin Extras, kita gunakan UPSERT ke tabel daily_extras
       const { error } = await supabase
         .from('daily_extras')
         .upsert({ 
           record_date: recordDate, 
           pegawai_hadir: formData.pegawai_hadir,
-          pegawai_izin: formData.pegawai_izin
+          pegawai_izin: formData.pegawai_izin,
+          pegawai_izin_notes: formData.pegawai_izin_notes // <--- SIMPAN CATATAN KE DATABASE
         }, { onConflict: 'record_date' });
 
       if (error) throw error;
       
       alert(`Berhasil! Data kehadiran pegawai tanggal ${recordDate} telah diupdate ke Dapur Pusat.`);
       
-      // Bersihkan form setelah sukses
       setRecordDate('');
-      setFormData({ pegawai_hadir: 0, pegawai_izin: 0 });
+      setFormData({ pegawai_hadir: 0, pegawai_izin: 0, pegawai_izin_notes: '' });
       
     } catch (error) {
       alert("Gagal menyimpan: " + error.message);
@@ -83,7 +80,6 @@ export default function KepegawaianDashboard() {
     <KepegawaianLayout title="Update Kehadiran Harian">
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
         
-        {/* KOLOM KIRI: FORM INPUT */}
         <div className="lg:col-span-2">
           <div className="bg-white p-8 rounded-[2rem] shadow-sm shadow-slate-200/50 border border-white/60">
             <h3 className="text-xl font-bold text-slate-800 mb-6 tracking-tight">Laporan Sinkronisasi Konsumsi Staf</h3>
@@ -125,7 +121,20 @@ export default function KepegawaianDashboard() {
                 </div>
               </div>
 
-              {/* TOMBOL & SENSOR GEMBOK */}
+              {/* --- TAMBAHAN: KOLOM CATATAN IZIN/CUTI --- */}
+              <div className="bg-slate-50 p-5 rounded-2xl border border-slate-100">
+                <label className="block text-xs font-extrabold text-slate-400 uppercase tracking-widest mb-2">Catatan Staf Izin / Cuti (Opsional)</label>
+                <textarea 
+                  rows="2"
+                  value={formData.pegawai_izin_notes}
+                  onChange={(e) => setFormData({...formData, pegawai_izin_notes: e.target.value})}
+                  className="w-full px-4 py-3 bg-white border border-slate-200 rounded-xl focus:ring-2 focus:ring-rose-500 outline-none transition font-medium text-slate-700 text-sm resize-none shadow-sm" 
+                  placeholder="Contoh: 1 Guru MI (Sakit), 1 Satpam (Cuti)"
+                ></textarea>
+                <p className="text-[10px] text-slate-400 mt-2 font-bold">Catatan ini akan dilihat oleh Pantry sebagai info porsi cadangan.</p>
+              </div>
+              {/* ----------------------------------------- */}
+
               <div className="pt-4 border-t border-slate-100">
                 {isLocked ? (
                   <div className="bg-rose-50 p-4 rounded-xl border border-rose-200 text-center">
@@ -147,7 +156,6 @@ export default function KepegawaianDashboard() {
           </div>
         </div>
 
-        {/* KOLOM KANAN: INFORMASI */}
         <div className="lg:col-span-1">
           <div className="bg-slate-800 p-8 rounded-[2rem] shadow-lg border border-slate-700 relative overflow-hidden h-full">
             <div className="absolute top-0 right-0 w-32 h-32 bg-teal-500 rounded-full blur-3xl -z-10 opacity-30"></div>

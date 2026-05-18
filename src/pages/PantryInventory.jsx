@@ -9,8 +9,8 @@ export default function PantryInventory() {
   const [pramubaktiList, setPramubaktiList] = useState([]);
   const [loading, setLoading] = useState(true);
 
-  // Form Tambah Item Baru
-  const [newItem, setNewItem] = useState({ name: '', unit: '', item_type: 'Habis Pakai' });
+  // --- PERBAIKAN: Tambah state 'stock' untuk Item Baru ---
+  const [newItem, setNewItem] = useState({ name: '', unit: '', item_type: 'Habis Pakai', stock: '' });
 
   // Filter & Pagination (Tab Stok)
   const [searchQuery, setSearchQuery] = useState('');
@@ -18,9 +18,9 @@ export default function PantryInventory() {
   const [currentPage, setCurrentPage] = useState(1);
   const itemsPerPage = 6;
 
-  // State Modal Transaksi & Edit
+  // --- PERBAIKAN: Tambah state 'stock' untuk Edit Modal ---
   const [modal, setModal] = useState({ isOpen: false, item: null, action: '', qty: '', actor: '' });
-  const [editModal, setEditModal] = useState({ isOpen: false, id: null, name: '', unit: '', item_type: '' });
+  const [editModal, setEditModal] = useState({ isOpen: false, id: null, name: '', unit: '', item_type: '', stock: '' });
   
   // State Modal Pengembalian
   const [returnModal, setReturnModal] = useState({ isOpen: false, loanId: null, item: null, expectedQty: 0, returnedQty: '', notes: '' });
@@ -53,10 +53,20 @@ export default function PantryInventory() {
     if(!newItem.name) return alert("Silakan isi Nama Barang!");
     if(!newItem.unit) return alert("Silakan isi Satuan Ukur!");
     try {
-      const { error } = await supabase.from('kitchen_inventory').insert([{ ...newItem, stock: 0, is_active: true }]);
+      // Mengambil input stok awal, jika kosong jadikan 0
+      const initialStock = parseFloat(newItem.stock) || 0; 
+
+      const { error } = await supabase.from('kitchen_inventory').insert([{ 
+        name: newItem.name, 
+        unit: newItem.unit, 
+        item_type: newItem.item_type, 
+        stock: initialStock, // <--- DISUNTIKKAN KE SINI
+        is_active: true 
+      }]);
+      
       if (error) throw error;
       alert("✅ Berhasil! Item baru telah ditambahkan.");
-      setNewItem({ name: '', unit: '', item_type: 'Habis Pakai' });
+      setNewItem({ name: '', unit: '', item_type: 'Habis Pakai', stock: '' });
       fetchData();
     } catch(err) {
       alert("⛔ Gagal menambah barang: " + err.message);
@@ -77,20 +87,26 @@ export default function PantryInventory() {
   const handleUpdateItem = async (e) => {
     e.preventDefault();
     try {
-      await supabase.from('kitchen_inventory').update({ name: editModal.name, unit: editModal.unit, item_type: editModal.item_type }).eq('id', editModal.id);
+      const updatedStock = parseFloat(editModal.stock) || 0;
+
+      await supabase.from('kitchen_inventory').update({ 
+        name: editModal.name, 
+        unit: editModal.unit, 
+        item_type: editModal.item_type,
+        stock: updatedStock // <--- UPDATE STOK FISIK
+      }).eq('id', editModal.id);
+
       alert("✅ Data barang berhasil diupdate!");
-      setEditModal({ isOpen: false, id: null, name: '', unit: '', item_type: '' });
+      setEditModal({ isOpen: false, id: null, name: '', unit: '', item_type: '', stock: '' });
       fetchData();
     } catch(err) {
       alert("⛔ Gagal update barang: " + err.message);
     }
   };
 
-  // --- INI DIA FUNGSI YANG HILANG KAWAN! ---
   const openModal = (item, action) => {
     setModal({ isOpen: true, item, action, qty: '', actor: '' });
   };
-  // ------------------------------------------
 
   const submitTransaction = async (e) => {
     e.preventDefault();
@@ -173,6 +189,14 @@ export default function PantryInventory() {
                 <div><label className="block text-[10px] font-extrabold text-orange-500 uppercase tracking-widest mb-1.5">Kategori</label><select value={newItem.item_type} onChange={e => setNewItem({...newItem, item_type: e.target.value})} className="w-full px-4 py-3 border-none outline-none focus:ring-2 focus:ring-orange-400 rounded-xl font-bold text-slate-700 text-sm"><option value="Habis Pakai">Bahan Habis Pakai</option><option value="Aset Peminjaman">Aset / Alat</option></select></div>
                 <div><label className="block text-[10px] font-extrabold text-orange-500 uppercase tracking-widest mb-1.5">Nama Barang</label><input type="text" required placeholder="Cth: Beras Pandan Wangi" value={newItem.name} onChange={e => setNewItem({...newItem, name: e.target.value})} className="w-full px-4 py-3 border-none outline-none focus:ring-2 focus:ring-orange-400 rounded-xl font-bold text-slate-700 text-sm" /></div>
                 <div><label className="block text-[10px] font-extrabold text-orange-500 uppercase tracking-widest mb-1.5">Satuan</label><input type="text" required list="satuan-list" placeholder="Pilih atau ketik satuan..." value={newItem.unit} onChange={e => setNewItem({...newItem, unit: e.target.value})} className="w-full px-4 py-3 border-none outline-none focus:ring-2 focus:ring-orange-400 rounded-xl font-bold text-slate-700 text-sm" /></div>
+                
+                {/* --- TAMBAHAN: STOK AWAL --- */}
+                <div>
+                  <label className="block text-[10px] font-extrabold text-orange-500 uppercase tracking-widest mb-1.5">Stok Awal (Opsional)</label>
+                  <input type="number" step="any" min="0" placeholder="0" value={newItem.stock} onChange={e => setNewItem({...newItem, stock: e.target.value})} className="w-full px-4 py-3 border-none outline-none focus:ring-2 focus:ring-orange-400 rounded-xl font-bold text-slate-700 text-sm" />
+                </div>
+                {/* --------------------------- */}
+
                 <button type="submit" className="w-full py-4 mt-2 bg-orange-500 hover:bg-orange-600 text-white rounded-xl font-bold shadow-lg shadow-orange-500/30 transition active:scale-95">Simpan Item Baru</button>
               </form>
             </div>
@@ -203,7 +227,10 @@ export default function PantryInventory() {
                         <button onClick={() => openModal(item, 'Pinjam')} className="px-3 py-2 bg-indigo-50 hover:bg-indigo-100 text-indigo-600 font-bold text-xs rounded-lg border border-indigo-200 transition">📤 Pinjamkan</button>
                       )}
                       <div className="w-px h-8 bg-slate-200 mx-1"></div>
-                      <button onClick={() => setEditModal({isOpen: true, ...item, unit: item.unit || ''})} className="w-9 h-9 flex items-center justify-center bg-white border border-slate-200 text-slate-500 hover:bg-blue-50 hover:text-blue-600 rounded-lg transition">✏️</button>
+                      
+                      {/* UPDATE TOMBOL EDIT: Mengirim data stok ke Modal */}
+                      <button onClick={() => setEditModal({isOpen: true, ...item, unit: item.unit || '', stock: item.stock || 0})} className="w-9 h-9 flex items-center justify-center bg-white border border-slate-200 text-slate-500 hover:bg-blue-50 hover:text-blue-600 rounded-lg transition">✏️</button>
+                      
                       <button onClick={() => handleDeactivate(item.id, item.name)} className="w-9 h-9 flex items-center justify-center bg-white border border-slate-200 text-slate-400 hover:bg-slate-100 hover:text-slate-600 rounded-lg transition">🚫</button>
                     </div>
                   </div>
@@ -306,8 +333,16 @@ export default function PantryInventory() {
               <div><label className="block text-xs font-extrabold text-slate-400 uppercase tracking-widest mb-1.5">Nama Barang</label><input type="text" required value={editModal.name} onChange={e=>setEditModal({...editModal, name: e.target.value})} className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl outline-none focus:ring-2 focus:ring-blue-500 font-bold text-slate-700" /></div>
               <div><label className="block text-xs font-extrabold text-slate-400 uppercase tracking-widest mb-1.5">Kategori Barang</label><select value={editModal.item_type} onChange={e=>setEditModal({...editModal, item_type: e.target.value})} className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl outline-none focus:ring-2 focus:ring-blue-500 font-bold text-slate-700"><option value="Habis Pakai">Bahan Habis Pakai</option><option value="Aset Peminjaman">Aset / Alat</option></select></div>
               <div><label className="block text-xs font-extrabold text-slate-400 uppercase tracking-widest mb-1.5">Satuan Ukur</label><input type="text" required list="satuan-list" value={editModal.unit} onChange={e=>setEditModal({...editModal, unit: e.target.value})} className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl outline-none focus:ring-2 focus:ring-blue-500 font-bold text-slate-700" /></div>
+              
+              {/* --- TAMBAHAN: KOREKSI STOK --- */}
+              <div>
+                <label className="block text-xs font-extrabold text-slate-400 uppercase tracking-widest mb-1.5">Koreksi Stok Fisik</label>
+                <input type="number" step="any" min="0" required value={editModal.stock} onChange={e=>setEditModal({...editModal, stock: e.target.value})} className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl outline-none focus:ring-2 focus:ring-blue-500 font-bold text-slate-700" />
+              </div>
+              {/* ----------------------------- */}
+
               <div className="flex gap-3 pt-6 mt-2 border-t border-slate-100">
-                <button type="button" onClick={() => setEditModal({isOpen: false, id: null, name: '', unit: '', item_type: ''})} className="flex-1 py-3 text-slate-500 bg-slate-100 hover:bg-slate-200 rounded-xl font-bold text-sm transition">Batal</button>
+                <button type="button" onClick={() => setEditModal({isOpen: false, id: null, name: '', unit: '', item_type: '', stock: ''})} className="flex-1 py-3 text-slate-500 bg-slate-100 hover:bg-slate-200 rounded-xl font-bold text-sm transition">Batal</button>
                 <button type="submit" className="flex-1 py-3 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-bold text-sm shadow-md transition">Update</button>
               </div>
             </form>
