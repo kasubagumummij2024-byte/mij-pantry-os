@@ -52,7 +52,6 @@ export default function PantryVendorOrder() {
       let sumPrasmananOverall = 0;
       let tempDaily = {}; 
       
-      // --- ALARM SOP: Set untuk mencatat tanggal yang belum di-Acc ---
       let unprocessedDates = new Set();
 
       if (orders && mappings) {
@@ -62,39 +61,52 @@ export default function PantryVendorOrder() {
             matchedRule = mappings.find(m => m.target_type === 'satdik' && m.target_value === order.satdik_id);
           }
 
-          // Jika pesanan ini milik Vendor yang sedang dipilih
           if (matchedRule && matchedRule.vendor_id === selectedVendor) {
             
-            // 🚨 PENGECEKAN DOUBLE CHECK (JABAT TANGAN)
             if (!order.status || order.status === 'Menunggu') {
               unprocessedDates.add(order.order_date);
             }
 
             const tgl = order.order_date;
-            if (!tempDaily[tgl]) tempDaily[tgl] = { box: 0, prasmanan: 0, total: 0, notes: [] };
+            
+            // --- LOGIKA REVISI: TAMBAHKAN OBJEK SATDIK UNTUK GROUPING ---
+            if (!tempDaily[tgl]) {
+              tempDaily[tgl] = { box: 0, prasmanan: 0, total: 0, satdik: {}, notes: [] };
+            }
+
+            const satdikName = order.satdik_id || 'Umum';
+            if (!tempDaily[tgl].satdik[satdikName]) {
+              tempDaily[tgl].satdik[satdikName] = { box: 0, prasmanan: 0 };
+            }
+            // -------------------------------------------------------------
 
             const tipe = (order.serve_type || '').toLowerCase();
-            const netto = order.total_netto || 0;
+            // REVISI PENTING: Gunakan porsi_masak (beku) jika ada, jika tidak gunakan total_netto
+            const netto = order.porsi_masak != null ? order.porsi_masak : (order.total_netto || 0);
 
-            if (tipe.includes('box') || tipe.includes('kotak')) {
+            const isBox = tipe.includes('box') || tipe.includes('kotak');
+
+            if (isBox) {
               tempDaily[tgl].box += netto;
+              tempDaily[tgl].satdik[satdikName].box += netto; // Grouping per satdik
               sumBoxOverall += netto;
             } else {
               tempDaily[tgl].prasmanan += netto;
+              tempDaily[tgl].satdik[satdikName].prasmanan += netto; // Grouping per satdik
               sumPrasmananOverall += netto;
             }
             tempDaily[tgl].total += netto;
             
             if (order.special_request && order.special_request.trim() !== '' && order.special_request !== 'Menu Standar') {
-               tempDaily[tgl].notes.push(`- Kelas ${order.class_name}: ${order.special_request}`);
+              // Menambahkan detail jumlah dan tipe ke dalam catatan
+              const displayType = isBox ? 'Box' : 'Prasmanan';
+              tempDaily[tgl].notes.push(`- Kelas ${order.class_name}: ${order.special_request} *(${netto} ${displayType})*`);
             }
           }
         });
       }
 
-      // --- 🚨 PICU ALARM JIKA ADA YANG BELUM DI-ACC ---
       if (unprocessedDates.size > 0) {
-        // Urutkan tanggal dan ubah formatnya ke Bahasa Indonesia agar mudah dibaca
         const formattedUnprocessed = Array.from(unprocessedDates)
           .sort()
           .map(d => `👉 ${formatTanggalIndo(d)}`)
@@ -105,9 +117,8 @@ export default function PantryVendorOrder() {
         setMessageFormat('');
         setCalcResult({ box: 0, prasmanan: 0, total: 0 });
         setLoading(false);
-        return; // Hentikan proses!
+        return; 
       }
-      // -----------------------------------------------
 
       const grandTotal = sumBoxOverall + sumPrasmananOverall;
       setCalcResult({ box: sumBoxOverall, prasmanan: sumPrasmananOverall, total: grandTotal });
@@ -120,19 +131,38 @@ export default function PantryVendorOrder() {
       }
 
       const vendorData = vendors.find(v => v.id === selectedVendor);
+      
+      // --- LOGIKA REVISI FORMAT STRING (MESSAGE BUILDER) ---
       let template = `Assalamu'alaikum Wr. Wb. *${vendorData?.brand || 'Mitra Katering'}*,\n\nBerikut adalah Surat Pesanan Resmi (PO) Katering MIJ untuk periode:\n🗓️ *${formatTanggalIndo(startDate)}* s.d *${formatTanggalIndo(endDate)}*\n\n*--- RINCIAN PESANAN HARIAN ---*\n`;
       
       Object.keys(tempDaily).sort().forEach(date => {
         const d = tempDaily[date];
-        template += `\n📅 *${formatTanggalIndo(date)}*\n🍱 Format Box: *${d.box} Porsi*\n🍲 Format Prasmanan: *${d.prasmanan} Porsi*\n`;
+        template += `\n📅 *${formatTanggalIndo(date)}*\n`;
+        
+        // Render Box dan Rinciannya
+        template += `🍱 Format Box: *${d.box} Porsi*\n`;
+        if (d.box > 0) {
+          Object.keys(d.satdik).forEach(s => {
+            if (d.satdik[s].box > 0) template += `   ├ ${s}: ${d.satdik[s].box} Porsi\n`;
+          });
+        }
+        
+        // Render Prasmanan dan Rinciannya
+        template += `🍲 Format Prasmanan: *${d.prasmanan} Porsi*\n`;
+        if (d.prasmanan > 0) {
+          Object.keys(d.satdik).forEach(s => {
+            if (d.satdik[s].prasmanan > 0) template += `   ├ ${s}: ${d.satdik[s].prasmanan} Porsi\n`;
+          });
+        }
         
         if (d.notes.length > 0) {
           template += `⚠️ *Catatan Khusus:*\n${d.notes.join('\n')}\n`;
         }
       });
 
-      template += `\n*📦 GRAND TOTAL PERIODE INI = ${grandTotal} Porsi*\n\nSesuai dengan pemetaan yang telah ditetapkan. Mohon disiapkan dengan baik dan dikirim tepat waktu ke Dapur Pusat MIJ.\n\nTerima kasih! 🙏`;
-      
+      template += `\n*📦 GRAND TOTAL PERIODE INI = ${grandTotal} Porsi*\n\nSesuai dengan pemetaan yang telah ditetapkan. Mohon disiapkan dengan baik dan dikirim tepat waktu ke Dapur Pusat MIJ.\n\nTerima kasih! 🙏\n\nWassalamu'alaikum Wr. Wb.`;
+      // --------------------------------------------------------
+
       setMessageFormat(template);
     } catch (error) {
       alert("Gagal menghitung mapping: " + error.message);

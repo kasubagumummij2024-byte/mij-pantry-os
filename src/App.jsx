@@ -1,4 +1,7 @@
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import ProtectedRoute from './components/ProtectedRoute'; // 🛡️ Import komponen Satpam
+
+// --- Import Halaman ---
 import Login from './pages/Login';
 import AdminDashboard from './pages/AdminDashboard';
 import WakasisDashboard from './pages/WakasisDashboard';
@@ -19,35 +22,63 @@ import PantryInventory from './pages/PantryInventory';
 import PramubaktiDashboard from './pages/PramubaktiDashboard';
 import AdminLaporan from './pages/AdminLaporan';
 import AdminAudit from './pages/AdminAudit';
+import WakasisComplaint from './pages/WakasisComplaint';
+import AdminComplaints from './pages/AdminComplaints';
+import ParentPortal from './pages/ParentPortal';
 
 export default function App() {
   return (
     <BrowserRouter>
       <Routes>
-        {/* Jika ada yang membuka web tanpa ketik alamat spesifik, arahkan ke Login */}
+        {/* =========================================
+            1. RUTE PUBLIK (TIDAK PERLU DIJAGA) 
+        ========================================= */}
         <Route path="/" element={<Navigate to="/login" replace />} />
-        
-        {/* Rute Halaman */}
         <Route path="/login" element={<Login />} />
-        <Route path="/admin" element={<AdminDashboard />} />
-        <Route path="/admin/users" element={<UsersManagement/>} />
-        <Route path="/wakasis" element={<WakasisDashboard />} />
-        <Route path="/pantry" element={<PantryDashboard />} />
-        <Route path="/pantry/qc" element={<PantryQC/>} />
-        <Route path="/admin/students" element={<StudentsManagement/>} />
-        <Route path="/admin/vendors" element={<VendorsManagement />} />
-        <Route path="/admin/mapping" element={<VendorMapping />} />
-        <Route path="/kepegawaian" element={<KepegawaianDashboard />} />
-        <Route path="/wakasis/order" element={<WakasisOrder/>} />
-        <Route path="/wakasis/history" element={<WakasisHistory />} />
-        <Route path="/pantry/rekap" element={<PantryRekap />} />
-        <Route path="/pantry/vendor-order" element={<PantryVendorOrder />} />
-        <Route path="/admin/extras" element={<AdminExtras/>} />
-        <Route path="/logistik" element={<LogistikDashboard />} />
-        <Route path="/pantry/inventory" element={<PantryInventory />} />
-        <Route path="/pramubakti" element={<PramubaktiDashboard />} />
-        <Route path="/admin/laporan" element={<AdminLaporan />} />
-        <Route path="/admin/audit" element={<AdminAudit />} />
+        <Route path="/parent" element={<ParentPortal />} />
+
+        {/* =========================================
+            2. AREA ADMIN (KENDALI PENUH)
+        ========================================= */}
+        <Route path="/admin" element={<ProtectedRoute allowedRoles={['admin']}><AdminDashboard /></ProtectedRoute>} />
+        <Route path="/admin/users" element={<ProtectedRoute allowedRoles={['admin']}><UsersManagement/></ProtectedRoute>} />
+        <Route path="/admin/students" element={<ProtectedRoute allowedRoles={['admin']}><StudentsManagement/></ProtectedRoute>} />
+        <Route path="/admin/vendors" element={<ProtectedRoute allowedRoles={['admin']}><VendorsManagement /></ProtectedRoute>} />
+        <Route path="/admin/mapping" element={<ProtectedRoute allowedRoles={['admin']}><VendorMapping /></ProtectedRoute>} />
+        <Route path="/admin/extras" element={<ProtectedRoute allowedRoles={['admin']}><AdminExtras/></ProtectedRoute>} />
+        <Route path="/admin/laporan" element={<ProtectedRoute allowedRoles={['admin']}><AdminLaporan /></ProtectedRoute>} />
+        <Route path="/admin/audit" element={<ProtectedRoute allowedRoles={['admin']}><AdminAudit /></ProtectedRoute>} />
+        <Route path="/admin/komplain" element={<ProtectedRoute allowedRoles={['admin']}><AdminComplaints /></ProtectedRoute>} />
+
+        {/* =========================================
+            3. AREA SATDIK / WAKASIS (+ Admin)
+        ========================================= */}
+        <Route path="/wakasis" element={<ProtectedRoute allowedRoles={['satdik', 'admin']}><WakasisDashboard /></ProtectedRoute>} />
+        <Route path="/wakasis/order" element={<ProtectedRoute allowedRoles={['satdik', 'admin']}><WakasisOrder/></ProtectedRoute>} />
+        <Route path="/wakasis/history" element={<ProtectedRoute allowedRoles={['satdik', 'admin']}><WakasisHistory /></ProtectedRoute>} />
+        <Route path="/wakasis/komplain" element={<ProtectedRoute allowedRoles={['satdik', 'admin']}><WakasisComplaint /></ProtectedRoute>} />
+
+        {/* =========================================
+            4. AREA DAPUR / PANTRY (+ Admin)
+        ========================================= */}
+        <Route path="/pantry" element={<ProtectedRoute allowedRoles={['pantry', 'admin']}><PantryDashboard /></ProtectedRoute>} />
+        <Route path="/pantry/qc" element={<ProtectedRoute allowedRoles={['pantry', 'admin']}><PantryQC/></ProtectedRoute>} />
+        <Route path="/pantry/rekap" element={<ProtectedRoute allowedRoles={['pantry', 'admin']}><PantryRekap /></ProtectedRoute>} />
+        <Route path="/pantry/vendor-order" element={<ProtectedRoute allowedRoles={['pantry', 'admin']}><PantryVendorOrder /></ProtectedRoute>} />
+        <Route path="/pantry/inventory" element={<ProtectedRoute allowedRoles={['pantry', 'admin']}><PantryInventory /></ProtectedRoute>} />
+
+        {/* =========================================
+            5. AREA SPESIFIK LAINNYA (+ Admin)
+        ========================================= */}
+        {/* Logistik */}
+        <Route path="/logistik" element={<ProtectedRoute allowedRoles={['logistik', 'admin']}><LogistikDashboard /></ProtectedRoute>} />
+        
+        {/* Kepegawaian */}
+        <Route path="/kepegawaian" element={<ProtectedRoute allowedRoles={['kepegawaian', 'admin']}><KepegawaianDashboard /></ProtectedRoute>} />
+        
+        {/* Pramubakti */}
+        <Route path="/pramubakti" element={<ProtectedRoute allowedRoles={['pramubakti', 'admin']}><PramubaktiDashboard /></ProtectedRoute>} />
+
       </Routes>
     </BrowserRouter>
   );

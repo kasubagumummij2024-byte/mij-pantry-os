@@ -51,6 +51,10 @@ export default function WakasisLayout({ children, title }) {
             <Link to="/wakasis/history" className={getMenuClass('/wakasis/history')}>
               <span className="text-lg">🕒</span> Riwayat Pesanan
             </Link>
+            {/* Tambahkan ini di daftar Link Sidebar Wakasis */}
+            <Link to="/wakasis/komplain" className="block py-2.5 px-4 rounded-xl text-slate-600 hover:bg-rose-50 hover:text-rose-600 font-bold text-sm transition">
+              📢 Layanan Komplain
+            </Link>
           </nav>
           
           <div className="p-4 mt-auto">

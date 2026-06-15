@@ -9,11 +9,11 @@ export default function PantryRekap() {
   const [extraData, setExtraData] = useState({ pegawai_hadir: 0, pegawai_izin: 0, tamu: 0, pekerja_lepas: 0, snack_request: '', pegawai_izin_notes: '' });
   
   const [kbRaPct, setKbRaPct] = useState(80);
-  
-  // --- STATE BARU: Menyimpan status gembok pekanan ---
   const [isWeeklyLocked, setIsWeeklyLocked] = useState(false);
-  
   const [loading, setLoading] = useState(true);
+
+  const [editModal, setEditModal] = useState({ isOpen: false, data: null });
+  const [submittingEdit, setSubmittingEdit] = useState(false);
 
   const [filterDate, setFilterDate] = useState('');
   const [filterSatdik, setFilterSatdik] = useState('');
@@ -30,16 +30,12 @@ export default function PantryRekap() {
   const fetchData = async () => {
     setLoading(true);
     try {
-      // 1. Tarik Data Pengaturan Persentase & Status Gembok
       const { data: lockData } = await supabase.from('order_locks').select('*').limit(1).maybeSingle();
       if (lockData) {
         if (lockData.kb_ra_percentage !== undefined) setKbRaPct(lockData.kb_ra_percentage);
-        
-        // --- BACA STATUS GEMBOK PEKANAN ---
         setIsWeeklyLocked(lockData.is_weekly_locked);
       }
 
-      // 2. Tarik Data Pesanan Katering
       const { data: ordersData, error: ordersError } = await supabase
         .from('orders')
         .select('*')
@@ -48,7 +44,6 @@ export default function PantryRekap() {
       if (ordersError) throw ordersError;
       setOrders(ordersData || []);
 
-      // 3. Tarik Data Ekstra Harian
       const { data: extraRecord } = await supabase
         .from('daily_extras')
         .select('*')
@@ -67,6 +62,29 @@ export default function PantryRekap() {
     }
   };
 
+  const getPorsiMasak = (o) => {
+    if (o.status && o.status !== 'Menunggu' && o.porsi_masak != null) {
+      return o.porsi_masak; 
+    }
+    const isKBorRA = o.satdik_id === 'Kelompok Bermain' || o.satdik_id === 'Raudhatul Athfal';
+    const isPrasmanan = o.serve_type?.toLowerCase() === 'prasmanan';
+    if (isKBorRA && isPrasmanan) {
+      return Math.ceil((o.total_netto || 0) * (kbRaPct / 100));
+    }
+    return o.total_netto || 0;
+  };
+
+  const todayOrders = orders.filter(o => o.order_date === today);
+  const wakasisTodayMasak = todayOrders.reduce((sum, o) => sum + getPorsiMasak(o), 0);
+  
+  const satdikBreakdown = todayOrders.reduce((acc, o) => {
+    if (!acc[o.satdik_id]) acc[o.satdik_id] = { Prasmanan: 0, Box: 0 };
+    const porsi = getPorsiMasak(o);
+    if (o.serve_type?.toLowerCase() === 'prasmanan') acc[o.satdik_id].Prasmanan += porsi;
+    else acc[o.satdik_id].Box += porsi;
+    return acc;
+  }, {});
+
   const handleUpdatePct = async (val) => {
     let newVal = parseInt(val) || 0;
     if (newVal < 0) newVal = 0;
@@ -76,22 +94,15 @@ export default function PantryRekap() {
     await supabase.from('order_locks').update({ kb_ra_percentage: newVal }).not('id', 'is', null);
   };
 
-  const getPorsiMasak = (o) => {
-    const isKBorRA = o.satdik_id === 'Kelompok Bermain' || o.satdik_id === 'Raudhatul Athfal';
-    const isPrasmanan = o.serve_type?.toLowerCase() === 'prasmanan';
-    
-    if (isKBorRA && isPrasmanan) {
-      return Math.ceil((o.total_netto || 0) * (kbRaPct / 100));
-    }
-    return o.total_netto || 0;
-  };
-
-  const handleConfirmOrder = async (id) => {
-    // Pengamanan ganda di sisi fungsi
+  const handleConfirmOrder = async (o) => {
     if (!isWeeklyLocked) return alert("Kunci form pesanan pekanan terlebih dahulu di Dashboard Dapur Utama!");
-
     try {
-      const { error } = await supabase.from('orders').update({ status: 'Diproses' }).eq('id', id);
+      const finalPorsi = getPorsiMasak(o); 
+      const { error } = await supabase.from('orders').update({ 
+        status: 'Diproses',
+        porsi_masak: finalPorsi 
+      }).eq('id', o.id);
+      
       if (error) throw error;
       fetchData(); 
     } catch (error) {
@@ -100,25 +111,61 @@ export default function PantryRekap() {
   };
 
   const handleConfirmAllFiltered = async () => {
-    // Pengamanan ganda di sisi fungsi
     if (!isWeeklyLocked) return alert("Kunci form pesanan pekanan terlebih dahulu di Dashboard Dapur Utama!");
 
-    const pendingIds = currentData.filter(o => o.status === 'Menunggu' || !o.status).map(o => o.id);
-    if (pendingIds.length === 0) return alert("Semua pesanan di halaman ini sudah dikonfirmasi!");
+    const pendingOrders = filteredOrders.filter(o => o.status === 'Menunggu' || !o.status);
+    if (pendingOrders.length === 0) return alert("Semua pesanan sesuai filter Anda sudah dikonfirmasi!");
 
-    const isConfirm = window.confirm(`Anda akan mengonfirmasi ${pendingIds.length} pesanan sekaligus. Lanjutkan?`);
+    const isConfirm = window.confirm(`Anda akan mengonfirmasi ${pendingOrders.length} pesanan sekaligus.\n\nPorsi masak akan dihitung dan dikunci secara otomatis. Lanjutkan?`);
     if (!isConfirm) return;
 
     setLoading(true);
     try {
-      const { error } = await supabase.from('orders').update({ status: 'Diproses' }).in('id', pendingIds);
-      if (error) throw error;
+      const updatePromises = pendingOrders.map(o => {
+        return supabase.from('orders').update({ 
+          status: 'Diproses', 
+          porsi_masak: getPorsiMasak(o) 
+        }).eq('id', o.id);
+      });
+
+      await Promise.all(updatePromises);
       alert("Berhasil mengonfirmasi pesanan masal!");
       fetchData();
     } catch (error) {
       alert("Gagal konfirmasi massal: " + error.message);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleUpdateOrderByPantry = async (e) => {
+    e.preventDefault();
+    setSubmittingEdit(true);
+    
+    try {
+      const o = editModal.data;
+      const originalOrder = orders.find(item => item.id === o.id);
+
+      const originalNetto = originalOrder.is_edited_by_pantry ? originalOrder.original_netto : originalOrder.total_netto;
+      const originalReq = originalOrder.is_edited_by_pantry ? originalOrder.original_request : (originalOrder.special_request || '');
+
+      const { error } = await supabase.from('orders').update({
+        total_netto: o.total_netto,
+        special_request: o.special_request,
+        edit_reason: o.edit_reason,
+        is_edited_by_pantry: true,
+        original_netto: originalNetto,
+        original_request: originalReq
+      }).eq('id', o.id);
+
+      if (error) throw error;
+      alert("Pesanan berhasil disesuaikan! Notifikasi akan dikirim ke Wakasis.");
+      setEditModal({ isOpen: false, data: null });
+      fetchData();
+    } catch (error) {
+      alert("Gagal menyimpan revisi: " + error.message);
+    } finally {
+      setSubmittingEdit(false);
     }
   };
 
@@ -134,32 +181,28 @@ export default function PantryRekap() {
 
   const handleExportExcel = () => {
     if (orders.length === 0) return alert("Tidak ada data untuk diekspor.");
-    const excelData = orders.map((o, index) => ({
-      'No': index + 1, 'Tanggal': o.order_date, 'Unit': o.satdik_id, 'Kelas': o.class_name || '-',
-      'Porsi Asli (Siswa)': o.total_netto, 
-      'Porsi Masak (Dapur)': getPorsiMasak(o), 
-      'Penyajian': o.serve_type, 
-      'Catatan Khusus': o.special_request || '-', 
-      'Status': o.status
-    }));
+    const excelData = orders.map((o, index) => {
+      const dataNetto = o.is_edited_by_pantry ? o.original_netto : o.total_netto;
+      const dbTotal = o.total_students || dataNetto; 
+      const missing = dbTotal - dataNetto;
+      const keteranganSiswa = missing > 0 ? `${missing} Absen (${dataNetto}/${dbTotal})` : `Full (${dbTotal}/${dbTotal})`;
+
+      return {
+        'No': index + 1, 'Tanggal': o.order_date, 'Unit': o.satdik_id, 'Kelas': o.class_name || '-',
+        'Keterangan Absensi': keteranganSiswa,
+        'Porsi Asli (Siswa)': o.total_netto, 
+        'Porsi Masak (Dapur)': getPorsiMasak(o), 
+        'Penyajian': o.serve_type, 
+        'Catatan Khusus': o.special_request || '-', 
+        'Status': o.status
+      };
+    });
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(excelData), "Laporan_Katering");
     XLSX.writeFile(wb, `Rekap_MIJ_${new Date().toISOString().split('T')[0]}.xlsx`);
   };
 
   const tabClass = (name) => `px-6 py-3 rounded-2xl font-bold text-sm transition-all duration-300 ${activeTab === name ? "bg-orange-500 text-white shadow-md shadow-orange-500/30" : "bg-white text-slate-500 hover:bg-orange-50 border border-slate-100"}`;
-
-  const todayOrders = orders.filter(o => o.order_date === today);
-  const wakasisTodayAsli = todayOrders.reduce((sum, o) => sum + (o.total_netto || 0), 0);
-  const wakasisTodayMasak = todayOrders.reduce((sum, o) => sum + getPorsiMasak(o), 0);
-  
-  const wakasisPrasmanan = todayOrders
-    .filter(o => o.serve_type?.toLowerCase() === 'prasmanan')
-    .reduce((sum, o) => sum + getPorsiMasak(o), 0);
-
-  const wakasisBox = todayOrders
-    .filter(o => o.serve_type?.toLowerCase() !== 'prasmanan')
-    .reduce((sum, o) => sum + getPorsiMasak(o), 0);
 
   const formatTanggalIndo = (tgl) => {
     if (!tgl) return '';
@@ -177,7 +220,6 @@ export default function PantryRekap() {
 
       {activeTab === 'harian' && (
         <div className="bg-white p-8 rounded-[2rem] shadow-sm shadow-slate-200/50 border border-white/60 animate-fade-in">
-          
           <div className="flex justify-between items-center mb-6 border-b border-slate-100 pb-4">
             <h3 className="text-xl font-bold text-slate-800">Dapur Eksekusi: <span className="text-orange-500">{formatTanggalIndo(today)}</span></h3>
             <button onClick={fetchData} className="text-orange-600 font-bold text-sm hover:underline">↻ Refresh Real-time</button>
@@ -186,46 +228,40 @@ export default function PantryRekap() {
           <div className="bg-orange-50 p-6 rounded-3xl border border-orange-100 mb-8 flex flex-col md:flex-row items-center justify-between gap-6">
             <div>
               <h4 className="font-black text-orange-800 text-lg flex items-center gap-2"><span>⚙️</span> Efisiensi Porsi Anak (KB & RA)</h4>
-              <p className="text-sm font-medium text-orange-600 mt-1">Khusus penyajian Prasmanan, porsi masak akan dikurangi untuk menghindari *food waste*.</p>
+              <p className="text-sm font-medium text-orange-600 mt-1">Hanya berlaku untuk porsi yang berstatus Menunggu. Porsi yang sudah diproses tidak akan berubah.</p>
             </div>
             <div className="flex items-center gap-3 bg-white p-2 rounded-2xl shadow-sm border border-orange-200">
-              <input 
-                type="range" min="30" max="100" step="5" 
-                value={kbRaPct} onChange={(e) => handleUpdatePct(e.target.value)}
-                className="w-32 md:w-48 accent-orange-500"
-              />
-              <input 
-                type="number" value={kbRaPct} onChange={(e) => handleUpdatePct(e.target.value)}
-                className="w-16 text-center font-black text-xl text-orange-700 outline-none"
-              />
+              <input type="range" min="30" max="100" step="5" value={kbRaPct} onChange={(e) => handleUpdatePct(e.target.value)} className="w-32 md:w-48 accent-orange-500" />
+              <input type="number" value={kbRaPct} onChange={(e) => handleUpdatePct(e.target.value)} className="w-16 text-center font-black text-xl text-orange-700 outline-none" />
               <span className="font-bold text-orange-400 pr-2">%</span>
             </div>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8">
-            <div className="bg-indigo-50 p-6 rounded-2xl border border-indigo-100 relative overflow-hidden flex flex-col justify-between">
-              <div>
-                <p className="text-xs font-extrabold text-indigo-400 uppercase tracking-widest mb-1">Porsi Masak Siswa</p>
-                <div className="flex items-end gap-2 mb-2">
-                  <p className="text-4xl font-black text-indigo-700">{wakasisTodayMasak}</p>
-                  <p className="text-sm font-bold text-indigo-500 mb-1">Total Porsi</p>
-                </div>
-                
-                <div className="flex flex-wrap gap-2 mt-3">
-                  <span className="text-[11px] font-bold text-indigo-700 bg-white/80 border border-indigo-200 px-2.5 py-1 rounded-lg shadow-sm">
-                    🍲 Prasmanan: {wakasisPrasmanan}
-                  </span>
-                  <span className="text-[11px] font-bold text-indigo-700 bg-white/80 border border-indigo-200 px-2.5 py-1 rounded-lg shadow-sm">
-                    📦 Box: {wakasisBox}
-                  </span>
-                </div>
-              </div>
+            {/* INI KOTAK BARU YANG SUDAH DI-UPDATE UNTUK DETAIL SATDIK */}
+            <div className="bg-indigo-50 p-6 rounded-2xl border border-indigo-100 relative overflow-hidden flex flex-col">
+              <p className="text-xs font-extrabold text-indigo-400 uppercase tracking-widest mb-3">Porsi Masak Siswa (Detail Satdik)</p>
               
-              {wakasisTodayAsli > wakasisTodayMasak && (
-                <p className="text-[10px] font-bold text-indigo-500 bg-indigo-100/70 px-2.5 py-1.5 rounded-lg mt-4 inline-block border border-indigo-200/50">
-                  *Hemat {wakasisTodayAsli - wakasisTodayMasak} Porsi dari Pesanan Asli ({wakasisTodayAsli})
-                </p>
-              )}
+              <div className="space-y-3 flex-1">
+                {Object.keys(satdikBreakdown).length === 0 ? (
+                  <p className="text-sm font-bold text-indigo-300 italic">Belum ada pesanan hari ini.</p>
+                ) : (
+                  Object.entries(satdikBreakdown).map(([satdik, porsi]) => (
+                    <div key={satdik} className="bg-white/60 p-3 rounded-xl border border-indigo-100">
+                      <p className="text-[10px] font-black text-indigo-800 uppercase truncate mb-1">{satdik}</p>
+                      <div className="flex gap-2 text-[10px] font-bold">
+                        {porsi.Prasmanan > 0 && <span className="bg-rose-100 text-rose-700 px-2 py-0.5 rounded">🍲 P: {porsi.Prasmanan}</span>}
+                        {porsi.Box > 0 && <span className="bg-amber-100 text-amber-700 px-2 py-0.5 rounded">📦 B: {porsi.Box}</span>}
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+
+              <div className="mt-4 pt-3 border-t border-indigo-200/50 flex justify-between items-end">
+                <p className="text-xs font-black text-indigo-600">Total Porsi Siswa</p>
+                <p className="text-3xl font-black text-indigo-700">{wakasisTodayMasak}</p>
+              </div>
             </div>
             
             <div className="bg-emerald-50 p-6 rounded-2xl border border-emerald-100">
@@ -256,7 +292,6 @@ export default function PantryRekap() {
                 </div>
               </div>
             )}
-
             {extraData.pegawai_izin_notes && (
               <div className="bg-rose-50 p-6 rounded-2xl border border-rose-200 shadow-sm flex items-start gap-4">
                 <span className="text-3xl">📋</span>
@@ -267,7 +302,6 @@ export default function PantryRekap() {
               </div>
             )}
           </div>
-
         </div>
       )}
 
@@ -278,24 +312,22 @@ export default function PantryRekap() {
             <h3 className="text-xl font-bold text-slate-800 flex items-center gap-2"><span>📅</span> Proyeksi Pesanan Pekanan</h3>
             <button 
               onClick={handleConfirmAllFiltered} 
-              disabled={!isWeeklyLocked} // --- TOMBOL MATI JIKA GEMBOK TERBUKA ---
+              disabled={!isWeeklyLocked}
               className={`px-5 py-2.5 font-bold text-sm rounded-xl shadow-md transition-all flex items-center gap-2 ${!isWeeklyLocked ? 'bg-slate-200 text-slate-400 cursor-not-allowed shadow-none' : 'bg-emerald-500 hover:bg-emerald-600 text-white shadow-emerald-500/30 active:scale-95'}`}
             >
-              {isWeeklyLocked ? "✅ Konfirmasi Semua (Hal. Ini)" : "🔒 Kunci Form Untuk Konfirmasi"}
+              {isWeeklyLocked ? "✅ Konfirmasi Semua (Filter)" : "🔒 Kunci Form Untuk Konfirmasi"}
             </button>
           </div>
 
-          {/* --- BANNER PERINGATAN JIKA GEMBOK MASIH TERBUKA --- */}
           {!isWeeklyLocked && !loading && (
             <div className="mb-6 bg-amber-50 border border-amber-200 p-4 rounded-2xl flex items-center gap-4 shadow-sm animate-pulse">
               <span className="text-3xl">⚠️</span>
               <div>
                 <h4 className="font-bold text-amber-800 text-sm">Formulir Pesanan Masih Terbuka!</h4>
-                <p className="text-xs font-medium text-amber-700 mt-0.5">Anda belum bisa memproses pesanan. Silakan "Kunci Form Pesanan Pekanan" terlebih dahulu di Dashboard Dapur Utama agar data tidak berubah saat diproses.</p>
+                <p className="text-xs font-medium text-amber-700 mt-0.5">Anda belum bisa memproses pesanan. Silakan "Kunci Form Pesanan Pekanan" terlebih dahulu di Dashboard Dapur Utama.</p>
               </div>
             </div>
           )}
-          {/* -------------------------------------------------- */}
           
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6 bg-slate-50 p-6 rounded-3xl border border-slate-100">
             <div><label className="block text-[10px] font-extrabold text-slate-400 uppercase tracking-widest mb-1.5">Filter Tanggal</label><input type="date" value={filterDate} onChange={(e) => {setFilterDate(e.target.value); setCurrentPage(1);}} className="w-full px-4 py-2.5 bg-white border border-slate-200 rounded-xl text-sm font-bold text-slate-600 outline-none focus:ring-2 focus:ring-orange-500/20" /></div>
@@ -310,7 +342,7 @@ export default function PantryRekap() {
                 <tr>
                   <th className="p-4 text-[10px] font-extrabold text-slate-400 uppercase border-b border-slate-100 tracking-widest">Tanggal</th>
                   <th className="p-4 text-[10px] font-extrabold text-slate-400 uppercase border-b border-slate-100 tracking-widest">Unit & Kelas</th>
-                  <th className="p-4 text-[10px] font-extrabold text-slate-400 uppercase border-b border-slate-100 tracking-widest">Rincian Porsi</th>
+                  <th className="p-4 text-[10px] font-extrabold text-slate-400 uppercase border-b border-slate-100 tracking-widest">Rincian Porsi & Absensi</th>
                   <th className="p-4 text-[10px] font-extrabold text-slate-400 uppercase border-b border-slate-100 tracking-widest text-right">Status & Aksi</th>
                 </tr>
               </thead>
@@ -322,27 +354,62 @@ export default function PantryRekap() {
                     const porsiMasak = getPorsiMasak(o);
                     const isDiscounted = porsiMasak < (o.total_netto || 0);
 
+                    const dataNetto = o.is_edited_by_pantry ? o.original_netto : o.total_netto;
+                    const dbTotal = o.total_students || dataNetto; 
+                    const missing = dbTotal - dataNetto;
+
                     return (
-                      <tr key={o.id} className="hover:bg-slate-50/50 transition-colors">
-                        <td className="p-4 font-black text-slate-700 text-sm">{formatTanggalIndo(o.order_date)}</td>
-                        <td className="p-4">
+                      <tr key={o.id} className="hover:bg-slate-50/50 transition-colors group">
+                        <td className="p-4 font-black text-slate-700 text-sm align-top">{formatTanggalIndo(o.order_date)}</td>
+                        <td className="p-4 align-top">
                           <p className="font-bold text-slate-700 text-sm">{o.satdik_id}</p>
                           <p className="text-xs font-black text-indigo-600 uppercase">{o.class_name || 'Total Unit'}</p>
+                          {o.is_edited_by_pantry && (
+                            <span className="inline-block mt-1 bg-amber-100 text-amber-700 text-[9px] font-bold px-2 py-0.5 rounded uppercase tracking-wider">⚠️ Disesuaikan Dapur</span>
+                          )}
                         </td>
-                        <td className="p-4">
+                        <td className="p-4 align-top">
                           {o.serve_type?.toLowerCase() === 'prasmanan' ? (
                             <div className="flex flex-col items-start gap-1">
                               <span className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-rose-50 text-rose-600 font-bold rounded-xl text-xs border border-rose-100 shadow-sm">
                                 <span className="text-base">🍲</span> {porsiMasak} Porsi Masak
                               </span>
-                              {isDiscounted && (
-                                <span className="text-[10px] font-bold text-slate-400 ml-1">(Data Asli: {o.total_netto} Anak)</span>
-                              )}
+                              
+                              <div className="flex items-center gap-1 mt-0.5">
+                                {missing > 0 ? (
+                                  <span className="text-[10px] font-bold text-rose-500 bg-rose-50 px-2 py-0.5 rounded border border-rose-100">
+                                    {missing} Absen ({dataNetto}/{dbTotal})
+                                  </span>
+                                ) : (
+                                  <span className="text-[10px] font-bold text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-100">
+                                    ✅ Full ({dbTotal})
+                                  </span>
+                                )}
+                                {isDiscounted && (
+                                  <span className="text-[9px] font-bold text-indigo-400 border-l border-slate-200 pl-1.5 ml-1">
+                                    Efisiensi: {porsiMasak}
+                                  </span>
+                                )}
+                              </div>
                             </div>
                           ) : (
-                            <span className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-amber-50 text-amber-600 font-bold rounded-xl text-xs border border-amber-100 shadow-sm">
-                              <span className="text-base">📦</span> {o.total_netto} Porsi Box
-                            </span>
+                            <div className="flex flex-col items-start gap-1">
+                              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-amber-50 text-amber-600 font-bold rounded-xl text-xs border border-amber-100 shadow-sm">
+                                <span className="text-base">📦</span> {o.total_netto} Porsi Box
+                              </span>
+                              
+                              <div className="flex items-center gap-1 mt-0.5">
+                                {missing > 0 ? (
+                                  <span className="text-[10px] font-bold text-rose-500 bg-rose-50 px-2 py-0.5 rounded border border-rose-100">
+                                    {missing} Absen ({dataNetto}/{dbTotal})
+                                  </span>
+                                ) : (
+                                  <span className="text-[10px] font-bold text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-100">
+                                    ✅ Full ({dbTotal})
+                                  </span>
+                                )}
+                              </div>
+                            </div>
                           )}
                           
                           {o.special_request && o.special_request !== 'Menu Standar' && (
@@ -351,16 +418,25 @@ export default function PantryRekap() {
                             </p>
                           )}
                         </td>
-                        <td className="p-4 text-right">
+                        <td className="p-4 text-right align-top">
                           {!o.status || o.status === 'Menunggu' ? (
-                            // --- TOMBOL PROSES MATI JIKA GEMBOK TERBUKA ---
-                            <button 
-                              onClick={() => handleConfirmOrder(o.id)} 
-                              disabled={!isWeeklyLocked}
-                              className={`px-4 py-2 font-bold text-xs rounded-lg transition-all shadow-sm ${!isWeeklyLocked ? 'bg-slate-100 border border-slate-200 text-slate-400 cursor-not-allowed' : 'bg-white border border-slate-200 hover:border-emerald-500 hover:bg-emerald-50 hover:text-emerald-600 text-slate-600'}`}
-                            >
-                              Proses ➡️
-                            </button>
+                            <div className="flex items-center justify-end gap-2">
+                              <button 
+                                onClick={() => setEditModal({ isOpen: true, data: { ...o, edit_reason: o.edit_reason || '' } })}
+                                className="w-9 h-9 flex items-center justify-center bg-white border border-slate-200 hover:border-amber-500 hover:bg-amber-50 text-slate-400 hover:text-amber-600 rounded-lg transition-all shadow-sm"
+                                title="Revisi Pesanan Wakasis"
+                              >
+                                ✏️
+                              </button>
+
+                              <button 
+                                onClick={() => handleConfirmOrder(o)} 
+                                disabled={!isWeeklyLocked}
+                                className={`px-4 py-2 font-bold text-xs rounded-lg transition-all shadow-sm ${!isWeeklyLocked ? 'bg-slate-100 border border-slate-200 text-slate-400 cursor-not-allowed' : 'bg-white border border-slate-200 hover:border-emerald-500 hover:bg-emerald-50 hover:text-emerald-600 text-slate-600'}`}
+                              >
+                                Proses ➡️
+                              </button>
+                            </div>
                           ) : (
                             <span className="inline-flex items-center gap-1 px-3 py-1.5 bg-emerald-100 text-emerald-700 font-bold rounded-lg text-[10px] uppercase tracking-wider">✅ {o.status}</span>
                           )}
@@ -390,10 +466,69 @@ export default function PantryRekap() {
       {activeTab === 'bulanan' && (
         <div className="bg-white p-8 rounded-[2rem] text-center py-16 animate-fade-in shadow-sm border border-slate-100">
            <h3 className="text-2xl font-bold mb-4 text-slate-800">Export Arsip Keuangan</h3>
-           <p className="text-slate-500 mb-6 font-medium text-sm">Laporan Excel kini dilengkapi kolom perbandingan antara "Porsi Asli Siswa" dan "Porsi Masak Dapur".</p>
+           <p className="text-slate-500 mb-6 font-medium text-sm">Laporan Excel akan menyimpan rincian "Porsi Masak" yang dibekukan saat hari H.</p>
            <button onClick={handleExportExcel} className="bg-emerald-500 hover:bg-emerald-600 text-white px-8 py-4 rounded-2xl font-black shadow-lg shadow-emerald-500/30 transition-all active:scale-95">⬇️ Download Rekap (.xlsx)</button>
         </div>
       )}
+
+      {/* --- MODAL EDIT DARURAT (OLEH PANTRY) --- */}
+      {editModal.isOpen && editModal.data && (
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center z-50 p-4 animate-fade-in">
+          <div className="bg-white rounded-[2rem] w-full max-w-md overflow-hidden shadow-2xl border border-white/20">
+            
+            <div className="p-6 bg-amber-500 text-white">
+              <h3 className="text-xl font-black uppercase tracking-widest flex justify-between items-center">
+                ✏️ Revisi Pesanan
+                <button onClick={() => setEditModal({isOpen: false, data: null})} className="text-amber-200 hover:text-white transition">✕</button>
+              </h3>
+              <p className="text-sm font-medium mt-1">Kelas: <span className="font-bold bg-white/20 px-2 py-0.5 rounded">{editModal.data.class_name}</span> | Tgl: {formatTanggalIndo(editModal.data.order_date)}</p>
+            </div>
+
+            <form onSubmit={handleUpdateOrderByPantry} className="p-8 space-y-5">
+              <div>
+                <label className="block text-xs font-extrabold text-slate-400 uppercase tracking-widest mb-2">Total Porsi (Siswa)</label>
+                <input 
+                  type="number" min="0" required
+                  value={editModal.data.total_netto} 
+                  onChange={(e) => setEditModal({ ...editModal, data: { ...editModal.data, total_netto: parseInt(e.target.value) || 0 } })}
+                  className="w-full text-center text-4xl font-black px-4 py-4 bg-slate-50 border border-slate-200 rounded-2xl outline-none focus:ring-4 focus:ring-amber-500/20 text-slate-800 transition" 
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-extrabold text-slate-400 uppercase tracking-widest mb-2">Catatan Khusus</label>
+                <input 
+                  type="text" 
+                  value={editModal.data.special_request || ''} 
+                  onChange={(e) => setEditModal({ ...editModal, data: { ...editModal.data, special_request: e.target.value } })}
+                  className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl font-bold text-sm text-slate-700 outline-none focus:ring-2 focus:ring-amber-500 transition"
+                />
+              </div>
+
+              <div className="bg-rose-50 p-4 rounded-xl border border-rose-100">
+                <label className="block text-[10px] font-extrabold text-rose-500 uppercase tracking-widest mb-2">Alasan Revisi (Wajib)*</label>
+                <textarea 
+                  required rows="2"
+                  value={editModal.data.edit_reason || ''} 
+                  onChange={(e) => setEditModal({ ...editModal, data: { ...editModal.data, edit_reason: e.target.value } })}
+                  placeholder="Contoh: Menu ditolak karena bahan habis..."
+                  className="w-full px-4 py-3 bg-white border border-rose-200 rounded-xl font-bold text-sm text-slate-700 outline-none focus:ring-2 focus:ring-rose-500 transition resize-none"
+                ></textarea>
+                <p className="text-[9px] text-rose-500 font-bold mt-2 leading-tight">Wakasis akan melihat alasan ini di riwayat pesanan mereka.</p>
+              </div>
+
+              <div className="flex gap-3 pt-4 border-t border-slate-100 mt-6">
+                <button type="button" onClick={() => setEditModal({isOpen: false, data: null})} className="flex-1 py-3 bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold text-sm rounded-xl transition">Batal</button>
+                <button type="submit" disabled={submittingEdit} className="flex-1 py-3 bg-amber-500 hover:bg-amber-600 text-white font-bold text-sm rounded-xl shadow-md shadow-amber-500/30 transition active:scale-95">
+                  {submittingEdit ? "Menyimpan..." : "💾 Simpan Revisi"}
+                </button>
+              </div>
+            </form>
+
+          </div>
+        </div>
+      )}
+
     </PantryLayout>
   );
 }

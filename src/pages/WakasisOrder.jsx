@@ -17,25 +17,24 @@ export default function WakasisOrder() {
   const [studentPage, setStudentPage] = useState(1);
   const studentsPerPage = 8; 
 
-  // --- FUNGSI KALKULATOR WAKTU (PEKAN DEPAN SAJA) ---
+  const [batchTarget, setBatchTarget] = useState('');
+  const [batchAction, setBatchAction] = useState('libur');
+  const [batchValue, setBatchValue] = useState('');
+
   const getNextWeekRange = () => {
     const today = new Date();
-    const day = today.getDay(); // 0 = Minggu, 1 = Senin, dst
+    const day = today.getDay(); 
     
-    // Cari jarak ke hari Senin minggu INI
     const diffToMonday = day === 0 ? -6 : 1 - day;
     const currentMonday = new Date(today);
     currentMonday.setDate(today.getDate() + diffToMonday);
     
-    // Senin Pekan Depan (+7 hari dari Senin ini)
     const nextMonday = new Date(currentMonday);
     nextMonday.setDate(currentMonday.getDate() + 7);
     
-    // Sabtu Pekan Depan (+5 hari dari Senin pekan depan)
     const nextSaturday = new Date(nextMonday);
     nextSaturday.setDate(nextMonday.getDate() + 5);
     
-    // Format ke YYYY-MM-DD untuk input HTML
     const formatDate = (d) => {
       let month = '' + (d.getMonth() + 1);
       let day = '' + d.getDate();
@@ -45,21 +44,16 @@ export default function WakasisOrder() {
       return [year, month, day].join('-');
     };
 
-    return {
-      minDate: formatDate(nextMonday),
-      maxDate: formatDate(nextSaturday)
-    };
+    return { minDate: formatDate(nextMonday), maxDate: formatDate(nextSaturday) };
   };
 
   const { minDate, maxDate } = getNextWeekRange();
 
-  // Helper format tanggal Indo untuk UI
   const formatTanggalIndo = (tgl) => {
     if (!tgl) return '';
     const dateObj = new Date(tgl + 'T00:00:00'); 
     return dateObj.toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' });
   };
-  // ---------------------------------------------------
 
   useEffect(() => {
     loadInitialData();
@@ -121,6 +115,72 @@ export default function WakasisOrder() {
     }
   };
 
+  // --- FUNGSI BARU: CEK & LOAD DATA EXISTING ---
+  const handleDateChange = async (e) => {
+    const selectedDate = e.target.value;
+    setOrderDate(selectedDate);
+    
+    if (!selectedDate) {
+      resetFormToDefault();
+      return;
+    }
+
+    setLoading(true);
+    try {
+      // Cek apakah sudah ada pesanan di tanggal dan satdik ini
+      const { data: existingOrders, error } = await supabase
+        .from('orders')
+        .select('*')
+        .eq('order_date', selectedDate)
+        .eq('satdik_id', satdikName);
+
+      if (error) throw error;
+
+      if (existingOrders && existingOrders.length > 0) {
+        // Jika sudah ada, beri peringatan
+        const isEdit = window.confirm(`⚠️ Peringatan!\n\nAnda sudah pernah mengirim pesanan untuk tanggal ${formatTanggalIndo(selectedDate)}.\n\nApakah Anda ingin memuat ulang data tersebut untuk DIEDIT?`);
+        
+        if (isEdit) {
+          // Timpa data form dengan data dari database
+          const updatedClassOrders = classOrders.map(cls => {
+            const existing = existingOrders.find(o => o.class_name === cls.className);
+            if (existing) {
+              return {
+                ...cls,
+                absentFasting: cls.totalStudents - (existing.total_netto || 0),
+                serveType: existing.serve_type || getDefaultServeType(satdikName, cls.className),
+                menuRequest: existing.special_request === 'Libur' ? '' : (existing.special_request || '') 
+              };
+            }
+            return {
+              ...cls, absentFasting: 0, serveType: getDefaultServeType(satdikName, cls.className), menuRequest: ''
+            };
+          });
+          setClassOrders(updatedClassOrders);
+        } else {
+          // Jika batal edit, kosongkan tanggal
+          setOrderDate('');
+          resetFormToDefault();
+        }
+      } else {
+        // Jika tanggal kosong (belum pernah pesan), pastikan form bersih
+        resetFormToDefault();
+      }
+    } catch (error) {
+      console.error("Gagal mengecek pesanan existing:", error);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const resetFormToDefault = () => {
+    const resetOrders = classOrders.map(o => ({
+      ...o, absentFasting: 0, serveType: getDefaultServeType(satdikName, o.className), menuRequest: ''
+    }));
+    setClassOrders(resetOrders);
+  };
+  // ---------------------------------------------
+
   const openStudentModal = (className) => {
     const studentsInClass = allStudents.filter(s => (s.class_name || 'Tanpa Kelas') === className);
     studentsInClass.sort((a, b) => (a.name || '').localeCompare(b.name || ''));
@@ -139,12 +199,49 @@ export default function WakasisOrder() {
     setClassOrders(newOrders);
   };
 
-  const handleBatchApply = (field, value) => {
-    if (value === 'IGNORE') return;
-    const finalValue = value === 'CLEAR' ? '' : value;
-    const newOrders = classOrders.map(order => ({...order, [field]: finalValue}));
+  const executeBatch = () => {
+    if ((batchAction === 'penyajian' || batchAction === 'catatan') && batchValue === '') {
+      const confirmEmpty = window.confirm("Anda membiarkan isian kosong. Ini akan mengosongkan/mereset data. Lanjutkan?");
+      if (!confirmEmpty) return;
+    }
+
+    const newOrders = [...classOrders];
+    let appliedCount = 0;
+
+    newOrders.forEach((row, i) => {
+      let isMatch = false;
+      if (batchTarget === '') {
+        isMatch = true;
+      } else {
+        const isExact = row.className === batchTarget;
+        const startsWithPrefix = row.className.startsWith(batchTarget + ' ') || row.className.startsWith(batchTarget + '-');
+        if (isExact || startsWithPrefix) isMatch = true;
+      }
+      
+      if (isMatch) {
+        appliedCount++;
+        if (batchAction === 'libur') {
+          newOrders[i].absentFasting = row.totalStudents;
+          newOrders[i].menuRequest = 'Libur';
+        } else if (batchAction === 'batal_libur') {
+          newOrders[i].absentFasting = 0;
+          newOrders[i].menuRequest = '';
+        } else if (batchAction === 'penyajian') {
+          if (batchValue) newOrders[i].serveType = batchValue;
+        } else if (batchAction === 'catatan') {
+          newOrders[i].menuRequest = batchValue;
+        }
+      }
+    });
+
     setClassOrders(newOrders);
+    alert(`Sukses! Perubahan berhasil diterapkan ke ${appliedCount} kelas.`);
   };
+
+  const uniquePrefixes = Array.from(new Set(classOrders.map(c => {
+    if (c.className.includes('-')) return c.className.split('-')[0].trim();
+    return c.className.split(' ')[0];
+  })));
 
   const calculateGrandTotal = () => {
     return classOrders.reduce((sum, row) => sum + Math.max(0, row.totalStudents - row.absentFasting), 0);
@@ -154,9 +251,14 @@ export default function WakasisOrder() {
     e.preventDefault();
     if (!orderDate) return alert("Pilih tanggal pesanan terlebih dahulu!");
     
-    // Validasi Pagar Tanggal Tambahan di Sisi Sistem (Keamanan Ganda)
     if (orderDate < minDate || orderDate > maxDate) {
       return alert(`⛔ Tanggal tidak valid! Anda hanya diizinkan membuat pesanan untuk Pekan Depan (${formatTanggalIndo(minDate)} s/d ${formatTanggalIndo(maxDate)}).`);
+    }
+
+    const grandTotal = calculateGrandTotal();
+    if (grandTotal === 0) {
+      const isConfirmed = window.confirm("⚠️ Grand Total pesanan Anda adalah 0 (Nol) Porsi.\n\nApakah Anda yakin HARI TERSEBUT LIBUR untuk seluruh kelas? Data akan dikirim ke Dapur sebagai data hari Libur.");
+      if (!isConfirmed) return;
     }
 
     setSubmitting(true);
@@ -170,33 +272,37 @@ export default function WakasisOrder() {
       }
 
       const { data: { user } } = await supabase.auth.getUser();
-      const validOrders = classOrders.filter(row => Math.max(0, row.totalStudents - row.absentFasting) > 0);
       
-      if (validOrders.length === 0) {
-        setSubmitting(false);
-        return alert("Tidak ada porsi yang dipesan. Silakan cek angka Anda.");
-      }
+      // --- PENCEGAHAN DUPLIKAT: HAPUS DATA LAMA SEBELUM INSERT DATA BARU ---
+      await supabase
+        .from('orders')
+        .delete()
+        .eq('order_date', orderDate)
+        .eq('satdik_id', satdikName);
+      // ---------------------------------------------------------------------
 
-      const payloads = validOrders.map(row => ({
-        order_date: orderDate,
-        satdik_id: satdikName,
-        class_name: row.className,
-        total_netto: Math.max(0, row.totalStudents - row.absentFasting),
-        serve_type: row.serveType,
-        special_request: row.menuRequest, 
-        status: 'Menunggu',
-        user_id: user.id
-      }));
+      // REVISI: Menyertakan 'total_students' ke dalam payload database
+      const payloads = classOrders.map(row => {
+        const netto = Math.max(0, row.totalStudents - row.absentFasting);
+        return {
+          order_date: orderDate,
+          satdik_id: satdikName,
+          class_name: row.className,
+          total_netto: netto,
+          total_students: row.totalStudents, // <--- TAMBAHAN BARU
+          serve_type: row.serveType,
+          special_request: (netto === 0 && !row.menuRequest) ? 'Libur' : row.menuRequest, 
+          status: 'Menunggu',
+          user_id: user.id
+        };
+      });
 
       const { error } = await supabase.from('orders').insert(payloads);
       if (error) throw error;
 
-      alert(`Berhasil! Rincian pesanan untuk tanggal ${orderDate} telah dikirim ke Dapur Pusat.`);
+      alert(`Berhasil! Rincian pesanan untuk tanggal ${formatTanggalIndo(orderDate)} telah disimpan di Dapur Pusat.`);
       
-      const resetOrders = classOrders.map(o => ({
-        ...o, absentFasting: 0, serveType: getDefaultServeType(satdikName, o.className), menuRequest: ''
-      }));
-      setClassOrders(resetOrders);
+      resetFormToDefault();
       setOrderDate('');
       
     } catch (error) {
@@ -216,7 +322,6 @@ export default function WakasisOrder() {
     <WakasisLayout title="Pesanan Katering Dinamis">
       <div className="bg-white p-8 rounded-[2rem] shadow-sm shadow-slate-200/50 border border-white/60 flex flex-col">
         
-        {/* HEADER */}
         <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center mb-8 gap-6 border-b border-slate-100 pb-8">
           <div>
             <h3 className="text-2xl font-bold text-slate-800 tracking-tight">Formulir Pesanan Harian</h3>
@@ -226,56 +331,79 @@ export default function WakasisOrder() {
           <div className="bg-indigo-50 p-4 rounded-2xl border border-indigo-100 w-full lg:w-auto relative overflow-hidden">
              <div className="absolute top-0 right-0 w-16 h-16 bg-indigo-200 rounded-full blur-2xl opacity-50"></div>
              <label className="block text-[10px] font-extrabold text-indigo-400 uppercase tracking-widest mb-2 z-10 relative">Untuk Tanggal / Hari (Pekan Depan)</label>
-             
-             {/* --- PEMASANGAN PAGAR KALENDER --- */}
              <input 
                type="date" required 
                min={minDate} 
                max={maxDate}
                value={orderDate}
-               onChange={(e) => setOrderDate(e.target.value)}
+               onChange={handleDateChange} // <--- MENGGUNAKAN FUNGSI BARU DI SINI
                className="w-full bg-white px-3 py-2 rounded-xl border border-indigo-200 focus:ring-2 focus:ring-indigo-400 outline-none font-bold text-indigo-700 text-base cursor-pointer z-10 relative shadow-sm" 
              />
-             {/* --------------------------------- */}
-             
              <p className="text-[10px] text-indigo-500/80 font-bold mt-2 z-10 relative leading-tight">
                Sistem dibatasi khusus tgl {formatTanggalIndo(minDate)} s/d {formatTanggalIndo(maxDate)}.
              </p>
           </div>
         </div>
 
-        {/* ALAT BANTU (BATCH APPLY) */}
-        <div className="flex flex-wrap items-center gap-4 mb-6 p-4 bg-slate-50 rounded-2xl border border-slate-100">
-          <span className="text-xs font-extrabold text-slate-400 uppercase tracking-widest">Terapkan ke Semua Kelas:</span>
-          
-          <select 
-            onChange={(e) => { handleBatchApply('serveType', e.target.value); e.target.value = 'IGNORE'; }}
-            className="px-3 py-2 bg-white border border-slate-200 rounded-xl text-sm font-bold text-slate-600 outline-none"
-          >
-            <option value="IGNORE">-- Ubah Penyajian --</option>
-            <option value="Kotak">Semua Kotak</option>
-            <option value="Prasmanan">Semua Prasmanan</option>
-          </select>
+        <div className="mb-8 p-6 bg-slate-50 rounded-[2rem] border border-slate-100 flex flex-col lg:flex-row gap-4 items-end shadow-sm">
+          <div className="flex-1 w-full">
+            <label className="block text-[10px] font-extrabold text-slate-400 uppercase tracking-widest mb-2">1. Pilih Target Kelas</label>
+            <select value={batchTarget} onChange={e => setBatchTarget(e.target.value)} className="w-full px-4 py-3 bg-white border border-slate-200 rounded-xl text-sm font-bold text-slate-600 outline-none focus:ring-2 focus:ring-indigo-500 transition">
+              <option value="">✅ Semua Kelas di Unit Ini</option>
+              <optgroup label="Berdasarkan Tingkat/Angkatan:">
+                {uniquePrefixes.map(prefix => (
+                  <option key={prefix} value={prefix}>Semua Kelas {prefix}</option>
+                ))}
+              </optgroup>
+              <optgroup label="Kelas Spesifik:">
+                {classOrders.map(c => (
+                  <option key={c.className} value={c.className}>Hanya {c.className}</option>
+                ))}
+              </optgroup>
+            </select>
+          </div>
 
-          <select 
-            onChange={(e) => { handleBatchApply('menuRequest', e.target.value); e.target.value = 'IGNORE'; }}
-            className="px-3 py-2 bg-white border border-slate-200 rounded-xl text-sm font-bold text-slate-600 outline-none"
-          >
-            <option value="IGNORE">-- Ubah Menu / Catatan --</option>
-            <option value="CLEAR">Kosongkan Semua Catatan</option>
-            <option value="Nasi Kebuli">Semua Nasi Kebuli</option>
-            <option value="Nasi Kuning">Semua Nasi Kuning</option>
-          </select>
+          <div className="flex-1 w-full">
+            <label className="block text-[10px] font-extrabold text-slate-400 uppercase tracking-widest mb-2">2. Pilih Aksi Masal</label>
+            <select value={batchAction} onChange={e => {setBatchAction(e.target.value); setBatchValue('');}} className="w-full px-4 py-3 bg-white border border-slate-200 rounded-xl text-sm font-bold text-slate-600 outline-none focus:ring-2 focus:ring-indigo-500 transition">
+              <option value="libur">🏖️ Set Libur (Nol Porsi)</option>
+              <option value="batal_libur">🏫 Batal Libur (Masuk Full)</option>
+              <option value="penyajian">🍱 Ubah Tipe Penyajian</option>
+              <option value="catatan">📝 Ubah Catatan / Instruksi Khusus</option>
+            </select>
+          </div>
+
+          {(batchAction === 'penyajian' || batchAction === 'catatan') && (
+            <div className="flex-1 w-full animate-fade-in">
+              <label className="block text-[10px] font-extrabold text-slate-400 uppercase tracking-widest mb-2">
+                {batchAction === 'penyajian' ? 'Pilih Tipe' : 'Ketik Catatan'}
+              </label>
+              {batchAction === 'penyajian' ? (
+                <select value={batchValue} onChange={e => setBatchValue(e.target.value)} className="w-full px-4 py-3 bg-white border border-slate-200 rounded-xl text-sm font-bold text-slate-600 outline-none focus:ring-2 focus:ring-indigo-500 transition">
+                  <option value="">-- Kosongkan/Reset --</option>
+                  <option value="Kotak">Kotak (Box)</option>
+                  <option value="Prasmanan">Prasmanan</option>
+                </select>
+              ) : (
+                <input type="text" value={batchValue} onChange={e => setBatchValue(e.target.value)} placeholder="Contoh: Menu Nasi Kuning" className="w-full px-4 py-3 bg-white border border-slate-200 rounded-xl text-sm font-bold text-slate-600 outline-none focus:ring-2 focus:ring-indigo-500 transition" />
+              )}
+            </div>
+          )}
+
+          <div className="w-full lg:w-auto">
+             <button type="button" onClick={executeBatch} className="w-full lg:w-auto px-8 py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm rounded-xl shadow-lg shadow-indigo-600/30 transition-all active:scale-95 whitespace-nowrap">
+               Terapkan Cepat ⚡
+             </button>
+          </div>
         </div>
 
-        {/* TABEL MATRIX DINAMIS */}
         <div className="overflow-x-auto flex-1 mb-8">
           <table className="w-full text-left border-collapse">
             <thead>
               <tr>
                 <th className="p-4 text-[10px] font-extrabold text-slate-400 uppercase tracking-widest border-b border-slate-100">Nama Kelas</th>
                 <th className="p-4 text-[10px] font-extrabold text-slate-400 uppercase tracking-widest border-b border-slate-100 text-center">Total Siswa<br/>(Dari DB)</th>
-                <th className="p-4 text-[10px] font-extrabold text-slate-400 uppercase tracking-widest border-b border-slate-100 text-center">Tdk Makan<br/>(Sakit/Puasa)</th>
+                <th className="p-4 text-[10px] font-extrabold text-slate-400 uppercase tracking-widest border-b border-slate-100 text-center">Tdk Makan<br/>(Sakit/Libur)</th>
                 <th className="p-4 text-[10px] font-extrabold text-slate-400 uppercase tracking-widest border-b border-slate-100 text-center">Porsi<br/>Bersih</th>
                 <th className="p-4 text-[10px] font-extrabold text-slate-400 uppercase tracking-widest border-b border-slate-100">Tipe Penyajian</th>
                 <th className="p-4 text-[10px] font-extrabold text-slate-400 uppercase tracking-widest border-b border-slate-100">Catatan / Instruksi Khusus</th>
@@ -289,17 +417,21 @@ export default function WakasisOrder() {
               ) : (
                 classOrders.map((row, index) => {
                   const netto = Math.max(0, row.totalStudents - row.absentFasting);
+                  const isHoliday = netto === 0;
+
                   return (
-                    <tr key={index} className="group hover:bg-slate-50/50 transition-colors">
+                    <tr key={index} className={`group transition-colors ${isHoliday ? 'bg-rose-50/40 hover:bg-rose-50/70' : 'hover:bg-slate-50/50'}`}>
                       <td className="p-4 border-b border-slate-50 group-last:border-0">
-                        <span className="bg-indigo-100 text-indigo-700 px-3 py-1.5 rounded-lg text-sm font-black uppercase tracking-wider">{row.className}</span>
+                        <span className={`px-3 py-1.5 rounded-lg text-sm font-black uppercase tracking-wider ${isHoliday ? 'bg-rose-100 text-rose-700' : 'bg-indigo-100 text-indigo-700'}`}>
+                          {row.className}
+                        </span>
                       </td>
                       
                       <td className="p-4 text-center border-b border-slate-50 group-last:border-0">
                         <button 
                           type="button"
                           onClick={() => openStudentModal(row.className)}
-                          className="inline-flex items-center justify-center gap-2 w-full px-3 py-2 bg-indigo-50 hover:bg-indigo-100 border border-indigo-100 hover:border-indigo-300 text-indigo-700 rounded-xl transition-all shadow-sm active:scale-95 group/btn"
+                          className={`inline-flex items-center justify-center gap-2 w-full px-3 py-2 rounded-xl transition-all shadow-sm active:scale-95 group/btn ${isHoliday ? 'bg-rose-50 text-rose-600 border border-rose-100' : 'bg-indigo-50 hover:bg-indigo-100 border border-indigo-100 hover:border-indigo-300 text-indigo-700'}`}
                           title="Klik untuk intip daftar nama siswa"
                         >
                           <span className="text-lg font-black">{row.totalStudents}</span>
@@ -312,19 +444,20 @@ export default function WakasisOrder() {
                           type="number" min="0" max={row.totalStudents}
                           value={row.absentFasting || ''}
                           onChange={(e) => handleRowChange(index, 'absentFasting', parseInt(e.target.value) || 0)}
-                          className="w-20 px-3 py-2 bg-rose-50 border-none rounded-xl text-center focus:ring-2 focus:ring-rose-500 outline-none font-bold text-rose-700"
+                          className={`w-20 px-3 py-2 border-none rounded-xl text-center focus:ring-2 outline-none font-bold ${isHoliday ? 'bg-white text-rose-700 ring-2 ring-rose-300' : 'bg-rose-50 focus:ring-rose-500 text-rose-700'}`}
                         />
                       </td>
 
                       <td className="p-4 text-center border-b border-slate-50 group-last:border-0">
-                        <span className="text-xl font-black text-slate-800">{netto}</span>
+                        <span className={`text-xl font-black ${isHoliday ? 'text-rose-600' : 'text-slate-800'}`}>{netto}</span>
                       </td>
 
                       <td className="p-4 border-b border-slate-50 group-last:border-0">
                         <select 
                           value={row.serveType}
                           onChange={(e) => handleRowChange(index, 'serveType', e.target.value)}
-                          className="w-full px-3 py-2 bg-slate-50 border-none rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none font-bold text-slate-700 text-sm"
+                          disabled={isHoliday}
+                          className="w-full px-3 py-2 bg-slate-50 border-none rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none font-bold text-slate-700 text-sm disabled:opacity-50"
                         >
                           <option value="Kotak">Kotak (Box)</option>
                           <option value="Prasmanan">Prasmanan</option>
@@ -336,13 +469,13 @@ export default function WakasisOrder() {
                           type="text" list="menu-options"
                           value={row.menuRequest}
                           onChange={(e) => handleRowChange(index, 'menuRequest', e.target.value)}
-                          className="w-full min-w-[280px] px-3 py-2 bg-slate-50 border-none rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none font-bold text-slate-700 text-sm placeholder:text-xs placeholder:font-medium placeholder:text-slate-400"
-                          placeholder="Contoh: Kirim jam 08.00 ke Monas / Nasi Kuning"
+                          className={`w-full min-w-[280px] px-3 py-2 border-none rounded-xl focus:ring-2 outline-none font-bold text-sm ${isHoliday ? 'bg-white text-rose-700 focus:ring-rose-400 placeholder:text-rose-300' : 'bg-slate-50 text-slate-700 focus:ring-indigo-500 placeholder:text-slate-400'}`}
+                          placeholder={isHoliday ? "Isi alasan libur (Opsional)" : "Contoh: Kirim jam 08.00 ke Monas / Nasi Kuning"}
                         />
                         <datalist id="menu-options">
-                          <option value="Nasi Kebuli" />
+                          <option value="Libur Nasional" />
+                          <option value="Study Tour" />
                           <option value="Nasi Kuning" />
-                          <option value="Menu Alergi Telur" />
                         </datalist>
                       </td>
                     </tr>
@@ -353,10 +486,11 @@ export default function WakasisOrder() {
           </table>
         </div>
 
-        {/* FOOTER */}
         <div className="mt-auto pt-6 border-t border-slate-100 flex flex-col md:flex-row justify-between items-center gap-6">
           <div className="flex items-center gap-4">
-            <div className="w-12 h-12 rounded-2xl bg-indigo-600 flex items-center justify-center text-white text-xl shadow-lg shadow-indigo-600/30">🍲</div>
+            <div className={`w-12 h-12 rounded-2xl flex items-center justify-center text-xl shadow-lg ${calculateGrandTotal() === 0 ? 'bg-rose-500 shadow-rose-500/30' : 'bg-indigo-600 shadow-indigo-600/30'} text-white`}>
+              {calculateGrandTotal() === 0 ? '🏖️' : '🍲'}
+            </div>
             <div>
               <p className="text-xs font-extrabold text-slate-400 uppercase tracking-widest">Grand Total Hari Ini</p>
               <p className="text-3xl font-black text-slate-800 tracking-tight">{calculateGrandTotal()} <span className="text-lg font-bold text-slate-400">Porsi Bersih</span></p>
@@ -373,7 +507,7 @@ export default function WakasisOrder() {
             <div className="mt-8 flex justify-end flex-1">
               <button 
                 onClick={handleSubmit} disabled={submitting}
-                className="px-8 py-4 bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 text-white rounded-2xl font-bold shadow-lg shadow-blue-600/30 transition flex items-center gap-2"
+                className={`px-8 py-4 text-white rounded-2xl font-bold shadow-lg transition flex items-center gap-2 ${calculateGrandTotal() === 0 ? 'bg-rose-600 hover:bg-rose-700 shadow-rose-600/30' : 'bg-blue-600 hover:bg-blue-700 shadow-blue-600/30'} disabled:bg-slate-300`}
               >
                 {submitting ? "Menyimpan Data..." : "💾 Simpan & Ajukan Pesanan"}
               </button>
@@ -383,12 +517,9 @@ export default function WakasisOrder() {
 
       </div>
 
-      {/* --- MODAL INTIP DAFTAR SISWA --- */}
       {studentModal.isOpen && (
         <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center z-50 p-4 animate-fade-in">
           <div className="bg-white rounded-[2rem] w-full max-w-md overflow-hidden shadow-2xl flex flex-col max-h-[85vh] border border-white/20">
-            
-            {/* Header Modal */}
             <div className="p-6 bg-indigo-600 text-white flex justify-between items-center shrink-0">
               <div>
                 <h3 className="text-xl font-black uppercase tracking-widest">Daftar Siswa</h3>
@@ -396,31 +527,18 @@ export default function WakasisOrder() {
                   Kelas <span className="font-bold bg-white/20 px-2 py-0.5 rounded">{studentModal.className}</span> ({studentModal.students.length} Orang)
                 </p>
               </div>
-              <button onClick={closeStudentModal} className="w-8 h-8 flex items-center justify-center rounded-full bg-white/10 hover:bg-white/30 text-white transition">
-                ✕
-              </button>
+              <button onClick={closeStudentModal} className="w-8 h-8 flex items-center justify-center rounded-full bg-white/10 hover:bg-white/30 text-white transition">✕</button>
             </div>
 
             <div className="p-6 flex-1 overflow-y-auto bg-slate-50/50">
-              {/* Fitur Search */}
-              <input 
-                type="text" 
-                placeholder="🔍 Cari nama siswa..." 
-                value={studentSearch} 
-                onChange={e => {setStudentSearch(e.target.value); setStudentPage(1);}} 
-                className="w-full px-5 py-3 mb-4 bg-white border border-slate-200 rounded-xl text-sm font-bold text-slate-700 outline-none focus:ring-2 focus:ring-indigo-500 shadow-sm transition" 
-              />
-              
-              {/* List Nama Siswa */}
+              <input type="text" placeholder="🔍 Cari nama siswa..." value={studentSearch} onChange={e => {setStudentSearch(e.target.value); setStudentPage(1);}} className="w-full px-5 py-3 mb-4 bg-white border border-slate-200 rounded-xl text-sm font-bold text-slate-700 outline-none focus:ring-2 focus:ring-indigo-500 shadow-sm transition" />
               <div className="space-y-2">
                 {currentModalStudents.length === 0 ? (
                   <p className="text-center p-6 text-slate-400 font-medium text-sm border-2 border-dashed border-slate-200 rounded-xl">Siswa tidak ditemukan.</p>
                 ) : (
                   currentModalStudents.map((s, idx) => (
                     <div key={idx} className="p-4 bg-white border border-slate-100 rounded-xl flex items-center gap-4 hover:border-indigo-200 transition shadow-sm group">
-                      <div className="w-8 h-8 rounded-full bg-indigo-50 text-indigo-500 flex items-center justify-center font-black text-xs shrink-0 group-hover:bg-indigo-500 group-hover:text-white transition">
-                        {(studentPage - 1) * studentsPerPage + idx + 1}
-                      </div>
+                      <div className="w-8 h-8 rounded-full bg-indigo-50 text-indigo-500 flex items-center justify-center font-black text-xs shrink-0 group-hover:bg-indigo-500 group-hover:text-white transition">{(studentPage - 1) * studentsPerPage + idx + 1}</div>
                       <p className="font-bold text-slate-700">{s.name || <span className="text-slate-400 italic">Tanpa Nama</span>}</p>
                     </div>
                   ))
@@ -428,34 +546,17 @@ export default function WakasisOrder() {
               </div>
             </div>
 
-            {/* Fitur Pagination Pop-up */}
             {totalStudentPages > 1 && (
               <div className="p-4 bg-white border-t border-slate-100 flex justify-between items-center shrink-0">
-                <button 
-                  onClick={() => setStudentPage(p => Math.max(1, p - 1))} 
-                  disabled={studentPage === 1} 
-                  className="px-4 py-2 bg-slate-100 hover:bg-slate-200 disabled:opacity-50 text-slate-600 font-bold text-xs rounded-xl transition"
-                >
-                  ← Prev
-                </button>
+                <button onClick={() => setStudentPage(p => Math.max(1, p - 1))} disabled={studentPage === 1} className="px-4 py-2 bg-slate-100 hover:bg-slate-200 disabled:opacity-50 text-slate-600 font-bold text-xs rounded-xl transition">← Prev</button>
                 <span className="text-xs font-bold text-slate-400">Hal {studentPage} / {totalStudentPages}</span>
-                <button 
-                  onClick={() => setStudentPage(p => Math.min(totalStudentPages, p + 1))} 
-                  disabled={studentPage === totalStudentPages} 
-                  className="px-4 py-2 bg-slate-100 hover:bg-slate-200 disabled:opacity-50 text-slate-600 font-bold text-xs rounded-xl transition"
-                >
-                  Next →
-                </button>
+                <button onClick={() => setStudentPage(p => Math.min(totalStudentPages, p + 1))} disabled={studentPage === totalStudentPages} className="px-4 py-2 bg-slate-100 hover:bg-slate-200 disabled:opacity-50 text-slate-600 font-bold text-xs rounded-xl transition">Next →</button>
               </div>
             )}
 
-            {/* Tombol Tutup Bawah */}
             <div className="p-4 bg-slate-50 border-t border-slate-100 shrink-0">
-              <button onClick={closeStudentModal} className="w-full py-3 bg-slate-800 hover:bg-slate-700 text-white rounded-xl font-bold text-sm shadow-md transition">
-                Tutup Pengecekan
-              </button>
+              <button onClick={closeStudentModal} className="w-full py-3 bg-slate-800 hover:bg-slate-700 text-white rounded-xl font-bold text-sm shadow-md transition">Tutup Pengecekan</button>
             </div>
-            
           </div>
         </div>
       )}

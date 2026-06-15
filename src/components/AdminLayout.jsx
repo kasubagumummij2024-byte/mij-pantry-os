@@ -72,6 +72,10 @@ export default function AdminLayout({ children, title }) {
             <Link to="/admin/extras" className={getMenuClass('/admin/extras')}>
               <span className="text-lg">☕</span> Tamu & Acara
             </Link>
+            {/* Tambahkan ini di daftar Link Sidebar Admin */}
+            <Link to="/admin/komplain" className="block py-2.5 px-4 rounded-xl text-slate-600 hover:bg-blue-50 hover:text-blue-600 font-bold text-sm transition">
+              📢 Pusat Komplain
+            </Link>
             <div className="pt-6 pb-2 px-4">
               <p className="text-[10px] font-extrabold tracking-widest text-slate-400 uppercase">Analitik & Rekap</p>
             </div>
