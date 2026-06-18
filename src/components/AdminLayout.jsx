@@ -1,5 +1,6 @@
 import { useNavigate, Link, useLocation } from 'react-router-dom';
-import { supabase } from '../lib/supabase';
+import { useState, useEffect } from 'react';
+import { supabase } from '../lib/supabase'; // Sesuaikan path jika berbeda
 import logoMij from '../assets/logo-mij.png';
 
 export default function AdminLayout({ children, title }) {
@@ -9,6 +10,29 @@ export default function AdminLayout({ children, title }) {
   const handleLogout = async () => {
     await supabase.auth.signOut();
     navigate('/login');
+  };
+
+  const [userProfile, setUserProfile] = useState({ full_name: '', role: '', satdik_id: '' });
+
+  useEffect(() => {
+    const fetchProfile = async () => {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (session) {
+        const { data } = await supabase
+          .from('profiles')
+          .select('full_name, role, satdik_id')
+          .eq('id', session.user.id)
+          .single();
+        if (data) setUserProfile(data);
+      }
+    };
+    fetchProfile();
+  }, []);
+
+  // Fungsi untuk membuat inisial nama otomatis di foto profil (Misal: Agus Wahyudi -> AW)
+  const getInitials = (name) => {
+    if (!name) return '..';
+    return name.split(' ').map(n => n[0]).join('').substring(0, 2).toUpperCase();
   };
 
   const getMenuClass = (path) => {
@@ -109,14 +133,16 @@ export default function AdminLayout({ children, title }) {
             <p className="text-sm text-slate-500 font-medium mt-1">Sistem Informasi Manajemen Katering</p>
           </div>
           
-          {/* Badge Profil Bergaya Apple */}
-          <div className="flex items-center gap-3 bg-white px-4 py-2 rounded-2xl shadow-sm border border-slate-100 hover:shadow-md transition-shadow cursor-pointer">
-            <div className="w-10 h-10 rounded-xl bg-slate-800 flex items-center justify-center text-white font-bold text-sm">
-              AW
+          {/* --- BLOK PROFILE POJOK KANAN ATAS --- */}
+          <div className="flex items-center gap-3 px-4 py-2 bg-white rounded-2xl border border-slate-100 shadow-sm">
+            <div className="text-right hidden md:block">
+              <p className="text-sm font-bold text-slate-800">{userProfile.full_name || 'Memuat...'}</p>
+              <p className="text-[10px] font-black text-indigo-600 uppercase tracking-widest mt-0.5">
+                {userProfile.role} {userProfile.satdik_id ? `• ${userProfile.satdik_id}` : ''}
+              </p>
             </div>
-            <div className="flex flex-col pr-2">
-              <span className="text-sm font-bold text-slate-800 leading-none">Agus Wahyudi</span>
-              <span className="text-[11px] text-slate-500 font-semibold mt-1">Kasubag Umum</span>
+            <div className="w-10 h-10 rounded-full bg-indigo-50 border border-indigo-100 flex items-center justify-center text-indigo-700 font-black shrink-0">
+              {getInitials(userProfile.full_name)}
             </div>
           </div>
         </header>
