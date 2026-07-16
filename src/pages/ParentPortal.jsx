@@ -7,6 +7,9 @@ export default function ParentPortal() {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
   
+  // Tambahkan state baru ini di bagian atas bersama state lainnya
+  const [isRegistrationOpen, setIsRegistrationOpen] = useState(true);
+
   // Data State
   const [children, setChildren] = useState([]); 
   const [allStudents, setAllStudents] = useState([]); 
@@ -56,6 +59,17 @@ export default function ParentPortal() {
   const fetchParentData = async (email) => {
     try {
       const activeYear = getActiveAcademicYear();
+
+      // BARU: Cek status buka/tutup pendaftaran dari database
+      const { data: settingsData } = await supabase
+        .from('app_settings')
+        .select('setting_value')
+        .eq('setting_key', 'is_registration_open')
+        .single();
+      
+      if (settingsData) {
+        setIsRegistrationOpen(settingsData.setting_value);
+      }
 
       // 1. Ambil data anak yang didaftarkan orang tua ini di TAHUN AJARAN AKTIF
       const { data: claimedData, error: claimedError } = await supabase
@@ -296,9 +310,24 @@ export default function ParentPortal() {
             <div className="absolute -top-10 -right-10 w-32 h-32 bg-white/10 rounded-full blur-2xl"></div>
             
             <h2 className="text-xl font-black mb-2 relative z-10">Formulir Pendaftaran</h2>
-            <p className="text-xs text-indigo-200 font-medium mb-6 leading-relaxed relative z-10">
-              Silakan cari data Ananda untuk melakukan konfirmasi layanan katering.
-            </p>
+            
+            {/* KONDISI JIKA PENDAFTARAN DITUTUP */}
+            {!isRegistrationOpen ? (
+              <div className="relative z-10 mt-6 bg-rose-500/20 border border-rose-400/50 p-6 rounded-2xl backdrop-blur-sm text-center">
+                <span className="text-4xl block mb-3">🔒</span>
+                <h3 className="text-lg font-black text-rose-100 uppercase tracking-widest mb-2">Pendaftaran Ditutup</h3>
+                <p className="text-sm font-medium text-rose-200 leading-relaxed">
+                  Pendaftaran katering untuk pekan depan saat ini telah ditutup oleh Admin Pusat guna rekapitulasi dapur.
+                  <br/><br/>
+                  Silakan hubungi Wali Kelas atau Admin Madrasah jika Anda perlu melakukan perubahan darurat.
+                </p>
+              </div>
+            ) : (
+              // KONDISI NORMAL JIKA PENDAFTARAN DIBUKA (Tampilkan Form)
+              <>
+                <p className="text-xs text-indigo-200 font-medium mb-6 leading-relaxed relative z-10">
+                  Silakan cari data Ananda untuk melakukan konfirmasi layanan katering.
+                </p>
             
             <form onSubmit={handleRegister} className="space-y-4 relative z-10">
               
@@ -350,6 +379,8 @@ export default function ParentPortal() {
                 {submitting ? "Menyimpan Data..." : "💾 Simpan Pendaftaran (Final)"}
               </button>
             </form>
+            </>
+           )}
           </div>
 
         </div>

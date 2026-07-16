@@ -85,11 +85,17 @@ export default function WakasisOrder() {
         setSatdikName(currentSatdik || 'Semua Unit');
       }
 
-      let query = supabase.from('students').select('name, class_name');
+      // ==== BAGIAN INI YANG DIREVISI (TAMBAHKAN FILTER) ====
+      let query = supabase.from('students')
+        .select('name, class_name')
+        .eq('is_catering_active', true)     // Hanya yang ikut katering
+        .eq('academic_status', 'Aktif');    // Hanya yang masih berstatus siswa aktif
+
       if (currentSatdik) query = query.eq('satdik_id', currentSatdik);
       
       const { data: students, error } = await query;
       if (error) throw error;
+      // =====================================================
 
       setAllStudents(students || []);
 
@@ -214,8 +220,11 @@ export default function WakasisOrder() {
         isMatch = true;
       } else {
         const isExact = row.className === batchTarget;
-        const startsWithPrefix = row.className.startsWith(batchTarget + ' ') || row.className.startsWith(batchTarget + '-');
-        if (isExact || startsWithPrefix) isMatch = true;
+        
+        // REVISI BARU: Cek kecocokan tingkat menggunakan fungsi sapu jagat
+        const isTingkatMatch = extractTingkat(row.className) === batchTarget;
+        
+        if (isExact || isTingkatMatch) isMatch = true;
       }
       
       if (isMatch) {
@@ -238,10 +247,27 @@ export default function WakasisOrder() {
     alert(`Sukses! Perubahan berhasil diterapkan ke ${appliedCount} kelas.`);
   };
 
-  const uniquePrefixes = Array.from(new Set(classOrders.map(c => {
-    if (c.className.includes('-')) return c.className.split('-')[0].trim();
-    return c.className.split(' ')[0];
-  })));
+  // 🧠 FUNGSI SAPU JAGAT: Ekstrak Tingkat/Angkatan dari Segala Format Kelas
+  const extractTingkat = (className) => {
+    const name = String(className || '').trim();
+    
+    // 1. Jika diawali angka (Cth: "1A", "10B" -> jadi "1", "10")
+    const digitMatch = name.match(/^(\d+)/);
+    if (digitMatch) return digitMatch[1];
+    
+    // 2. Jika huruf langsung nempel angka (Cth: "A1", "B6", "A6" -> jadi "A", "B")
+    const letterDigitMatch = name.match(/^([a-zA-Z]+)(?=\d)/);
+    if (letterDigitMatch) return letterDigitMatch[1];
+    
+    // 3. Jika menggunakan separator strip (Cth: "X-A", "XI-B" -> jadi "X", "XI")
+    if (name.includes('-')) return name.split('-')[0].trim();
+    
+    // 4. Jika menggunakan spasi (Cth: "BB 1", "TK A" -> jadi "BB", "TK")
+    return name.split(' ')[0];
+  };
+
+  // --- REVISI: Menggunakan fungsi sapu jagat untuk Dropdown Angkatan ---
+  const uniquePrefixes = Array.from(new Set(classOrders.map(c => extractTingkat(c.className))));
 
   const calculateGrandTotal = () => {
     return classOrders.reduce((sum, row) => sum + Math.max(0, row.totalStudents - row.absentFasting), 0);

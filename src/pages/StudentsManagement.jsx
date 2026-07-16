@@ -220,7 +220,7 @@ export default function StudentsManagement() {
     }
   };
 
-  // --- FUNGSI BAWAAN: IMPORT SISWA BARU ---
+  // --- FUNGSI BAWAAN: IMPORT SISWA BARU (VERSI PENYESUAIAN SATDIK UTUH) ---
   const handleFileUpload = async (e) => {
     const file = e.target.files[0];
     if (!file) return;
@@ -239,16 +239,48 @@ export default function StudentsManagement() {
           return newRow;
         });
 
+        // 🧠 Helper Function: Logika Penentu Katering Berdasarkan Teks Utuh
+        const determineCateringStatus = (satdikRaw, kelasRaw) => {
+          const satdik = String(satdikRaw || '').toLowerCase().trim();
+          const kelas = String(kelasRaw || '').toUpperCase().trim();
+
+          // 1. Wajib untuk Kelompok Bermain (KB) & Raudhatul Athfal (RA)
+          if (satdik === 'kelompok bermain' || satdik === 'raudhatul athfal') {
+              return true;
+          }
+
+          // 2. Wajib untuk Madrasah Ibtidaiyah (MI) Kelas 1, 2, dan 3
+          if (satdik === 'madrasah ibtidaiyah') {
+              // Mencari angka di dalam string kelas (Misal: "1A" -> 1, "Kelas 2" -> 2)
+              const match = kelas.match(/\d+/);
+              if (match) {
+                  const kelasAngka = parseInt(match[0], 10);
+                  if (kelasAngka >= 1 && kelasAngka <= 3) {
+                      return true; // Kelas 1-3 MI Wajib Katering
+                  }
+              }
+          }
+
+          // 3. Pilihan untuk Madrasah Ibtidaiyah Kelas 4-6, Madrasah Tsanawiyah (MTs), dan Madrasah Aliyah (MA)
+          // Default diset false agar mereka bisa mendaftar sendiri di halaman parent
+          return false;
+        };
+
         const formattedData = cleanData
           .filter(row => row.nama || row.nama_lengkap || row.name || row.name) 
-          .map(row => ({
-            nis: row.nis || '', 
-            name: row.nama || row.nama_lengkap || row.name || row.name || '',
-            satdik_id: row.satdik || '',
-            class_name: row.kelas || '',
-            is_catering_active: true, // Default siswa baru
-            academic_status: 'Aktif'  // Default siswa baru
-          }));
+          .map(row => {
+            const satdikVal = row.satdik || '';
+            const kelasVal = row.kelas || '';
+            
+            return {
+              nis: row.nis || '', 
+              name: row.nama || row.nama_lengkap || row.name || row.name || '',
+              satdik_id: satdikVal,
+              class_name: kelasVal,
+              is_catering_active: determineCateringStatus(satdikVal, kelasVal), // Menggunakan logika pencocokan teks utuh
+              academic_status: 'Aktif'
+            };
+          });
 
         if (formattedData.length === 0) return alert("Tidak ada data valid! Pastikan judul kolom di Excel adalah: nis, nama, satdik, kelas.");
 
@@ -259,7 +291,7 @@ export default function StudentsManagement() {
           const { data: { user } } = await supabase.auth.getUser();
           await supabase.from('audit_logs').insert([{
             admin_name: user?.email || 'Admin', action_type: 'TAMBAH', target_table: 'SISWA',
-            description: `Upload massal: Menambahkan ${formattedData.length} siswa baru.`
+            description: `Upload massal: Menambahkan ${formattedData.length} siswa baru dengan penyesuaian otomatis katering.`
           }]);
         } catch (err) { console.error("Audit gagal:", err); }
 
@@ -385,8 +417,9 @@ export default function StudentsManagement() {
               <option value="Kelompok Bermain">Kelompok Bermain (KB)</option>
               <option value="Raudhatul Athfal">Raudhatul Athfal (RA)</option>
               <option value="Madrasah Ibtidaiyah">Madrasah Ibtidaiyah (MI)</option>
-              <option value="MTs">Madrasah Tsanawiyah (MTs)</option>
-              <option value="MA">Madrasah Aliyah (MA)</option>
+              {/* REVISI DI SINI: Ubah value singkatan menjadi teks utuh sesuai database */}
+              <option value="Madrasah Tsanawiyah">Madrasah Tsanawiyah (MTs)</option>
+              <option value="Madrasah Aliyah">Madrasah Aliyah (MA)</option>
             </select>
             <input 
               type="text" placeholder="Filter Kelas (Cth: 10A)" 

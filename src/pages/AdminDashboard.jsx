@@ -7,10 +7,48 @@ export default function AdminDashboard() {
   const [stats, setStats] = useState({ totalOrders: 0, totalStudents: 0, lowStock: 0 });
   const [chartData, setChartData] = useState([]);
   const [loading, setLoading] = useState(true);
+  // Tambahkan state ini di atas
+  const [isRegistrationOpen, setIsRegistrationOpen] = useState(true);
 
+  // Modifikasi useEffect untuk sekalian mengambil status pendaftaran
   useEffect(() => {
     fetchDashboardStats();
+    fetchRegistrationStatus(); // Tambahan pemanggilan
   }, []);
+
+  // FUNGSI BARU: Ambil status pendaftaran
+  const fetchRegistrationStatus = async () => {
+    const { data } = await supabase
+      .from('app_settings')
+      .select('setting_value')
+      .eq('setting_key', 'is_registration_open')
+      .single();
+    if (data) setIsRegistrationOpen(data.setting_value);
+  };
+
+  // FUNGSI BARU: Saklar Buka/Tutup Pendaftaran
+  const toggleRegistrationStatus = async () => {
+    const newValue = !isRegistrationOpen;
+    const confirmMsg = newValue 
+      ? "Buka kembali pendaftaran katering untuk orang tua?" 
+      : "⚠️ TUTUP PENDAFTARAN?\nOrang tua tidak akan bisa mendaftar atau mengubah layanan katering sampai Anda membukanya kembali.";
+    
+    if (!window.confirm(confirmMsg)) return;
+
+    try {
+      const { error } = await supabase
+        .from('app_settings')
+        .update({ setting_value: newValue })
+        .eq('setting_key', 'is_registration_open');
+      
+      if (error) throw error;
+      
+      setIsRegistrationOpen(newValue);
+      alert(`Pendaftaran Katering berhasil ${newValue ? 'DIBUKA' : 'DITUTUP'}.`);
+    } catch (error) {
+      alert("Gagal merubah status: " + error.message);
+    }
+  };
 
   const fetchDashboardStats = async () => {
     setLoading(true);
@@ -47,6 +85,34 @@ export default function AdminDashboard() {
   return (
     <AdminLayout title="Pusat Komando MIJ">
       
+      {/* PANEL KONTROL PENDAFTARAN KATERING (TAMPILAN BARU) */}
+      <div className="bg-white p-6 rounded-[2rem] shadow-sm border border-slate-100 mb-8 flex flex-col md:flex-row justify-between items-center gap-6">
+        <div>
+          <h3 className="text-lg font-black text-slate-800 flex items-center gap-2"><span>🌐</span> Portal Pendaftaran Orang Tua</h3>
+          <p className="text-xs font-medium text-slate-500 mt-1">
+            Gunakan tombol ini untuk memblokir pendaftaran setiap hari Jumat agar dapur bisa merekap pesanan.
+          </p>
+        </div>
+        
+        <button 
+          onClick={toggleRegistrationStatus}
+          className={`relative inline-flex h-12 w-48 items-center justify-center rounded-full font-black text-sm uppercase tracking-widest transition-all shadow-lg overflow-hidden group ${
+            isRegistrationOpen 
+              ? 'bg-emerald-100 text-emerald-700 shadow-emerald-500/20 hover:bg-emerald-200' 
+              : 'bg-rose-100 text-rose-700 shadow-rose-500/20 hover:bg-rose-200'
+          }`}
+        >
+          {/* Animasi Dot */}
+          <span className={`absolute left-3 w-4 h-4 rounded-full transition-all duration-300 ${
+            isRegistrationOpen ? 'bg-emerald-500 animate-pulse' : 'bg-rose-500'
+          }`}></span>
+          
+          <span className="ml-6">
+            {isRegistrationOpen ? 'STATUS: BUKA' : 'STATUS: DITUTUP'}
+          </span>
+        </button>
+      </div>
+
       {/* KARTU STATISTIK UTAMA */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8">
         <StatCard title="Porsi Akan Dimasak" value={stats.totalOrders} unit="Porsi" icon="🍱" color="bg-blue-600" />
