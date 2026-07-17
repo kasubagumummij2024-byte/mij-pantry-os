@@ -160,7 +160,7 @@ export default function ParentPortal() {
           is_catering_active: isCateringActive
         }]);
 
-      if (error) throw error;
+      if (error) throw error; // Lempar error ke blok catch di bawah
 
       alert(`✅ Pendaftaran Tahun Ajaran ${activeYear} Berhasil Disimpan!`);
       
@@ -171,7 +171,14 @@ export default function ParentPortal() {
       
       fetchParentData(user.email);
     } catch (error) {
-      alert("Gagal menyimpan data: " + error.message);
+      
+      // REVISI: Tangkap pesan spesifik dari Trigger Database
+      if (error.message.includes('Wajib/Mengikat')) {
+        alert(`⛔ PENDAFTARAN DITOLAK\n\n${error.message}`);
+      } else {
+        alert("Gagal menyimpan data: " + error.message);
+      }
+      
     } finally {
       setSubmitting(false);
     }

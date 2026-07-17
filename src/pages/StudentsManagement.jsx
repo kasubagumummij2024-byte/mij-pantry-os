@@ -181,6 +181,62 @@ export default function StudentsManagement() {
     reader.readAsBinaryString(file);
   };
 
+  // --- FUNGSI UNDUH BUKTI PENDAFTARAN ORANG TUA ---
+  const handleDownloadLogPendaftaran = async () => {
+    setLoading(true);
+    try {
+      // Tarik data registrasi dan gabungkan dengan nama siswa
+      const { data: logs, error } = await supabase
+        .from('catering_registrations')
+        .select(`
+          created_at,
+          parent_email,
+          is_catering_active,
+          academic_year,
+          registered_class,
+          students ( nis, name, satdik_id )
+        `)
+        .order('created_at', { ascending: false });
+
+      if (error) throw error;
+      if (!logs || logs.length === 0) return alert("Belum ada data pendaftaran dari Orang Tua.");
+
+      // Format datanya agar rapi di Excel
+      const excelData = logs.map((log, index) => {
+        // Rapikan format tanggal dan jam
+        const dateObj = new Date(log.created_at);
+        const waktuDaftar = dateObj.toLocaleString('id-ID', { 
+          day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' 
+        });
+
+        return {
+          'No': index + 1,
+          'Waktu Pengisian Form': waktuDaftar,
+          'Akun Email (Pelaku)': log.parent_email,
+          'NIS Siswa': log.students?.nis || '-',
+          'Nama Siswa': log.students?.name || 'Data Siswa Terhapus',
+          'Unit & Kelas': `${log.students?.satdik_id || '-'} (${log.registered_class})`,
+          'Status Dipilih': log.is_catering_active ? '✅ IKUT KATERING' : '🛑 TIDAK IKUT',
+          'Tahun Ajaran': log.academic_year
+        };
+      });
+
+      // Buat dan unduh Excel
+      const worksheet = XLSX.utils.json_to_sheet(excelData);
+      const workbook = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(workbook, worksheet, "Log_Bukti_Pendaftaran");
+      
+      // Atur lebar kolom
+      worksheet['!cols'] = [{ wch: 5 }, { wch: 30 }, { wch: 30 }, { wch: 15 }, { wch: 35 }, { wch: 25 }, { wch: 20 }, { wch: 15 }];
+
+      XLSX.writeFile(workbook, `Log_Bukti_Pendaftaran_Katering_${new Date().getFullYear()}.xlsx`);
+    } catch (error) {
+      alert("Gagal mengunduh log: " + error.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
   // --- FUNGSI BARU: RESET AKHIR TAHUN (LULUSKAN MASSAL) ---
   const handleLuluskanMassal = async () => {
     const confirm1 = window.confirm("⚠️ PERINGATAN KERAS!\n\nAnda akan mengubah status SELURUH siswa yang saat ini 'Aktif' menjadi 'Lulus'.\nLangkah ini HANYA dilakukan SEKALI di akhir tahun ajaran (Juni) sebelum mengunggah Excel data kelas yang baru.\n\nApakah Anda yakin ingin melanjutkan?");
@@ -394,6 +450,13 @@ export default function StudentsManagement() {
 
             <div className="flex gap-3 w-full md:w-auto">
               <input type="file" accept=".xlsx, .xls" ref={fileInputRef} onChange={handleFileUpload} className="hidden" />
+              <button 
+                onClick={handleDownloadLogPendaftaran} 
+                disabled={loading} 
+                className="px-5 py-3 bg-slate-800 hover:bg-slate-900 text-white font-bold text-xs rounded-xl shadow-sm transition whitespace-nowrap active:scale-95"
+              >
+                🕵️‍♂️ Download Bukti Pendaftaran (Log Email)
+              </button>
               <button onClick={() => fileInputRef.current.click()} disabled={uploading} className="flex-1 md:flex-none bg-slate-100 text-slate-700 border border-slate-200 px-5 py-2.5 rounded-xl hover:bg-slate-200 transition font-bold text-sm shadow-sm">
                 {uploading ? "Sedang Mengunggah..." : "↑ Import Siswa Baru"}
               </button>
