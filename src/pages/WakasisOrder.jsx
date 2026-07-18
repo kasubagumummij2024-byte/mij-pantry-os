@@ -66,10 +66,24 @@ export default function WakasisOrder() {
   };
 
   const getDefaultServeType = (satdik, className) => {
-    if (satdik === 'Kelompok Bermain' || satdik === 'Raudhatul Athfal') return 'Prasmanan';
-    if (className.startsWith('MI 1') || className.startsWith('MI 2') || className.startsWith('MI 3') || className.startsWith('KB') || className.startsWith('RA')) {
+    // 1. Wajib Prasmanan untuk KB dan RA
+    if (satdik === 'Kelompok Bermain' || satdik === 'Raudhatul Athfal') {
       return 'Prasmanan';
     }
+    
+    // 2. Cek Khusus untuk Madrasah Ibtidaiyah Kelas 1 - 3
+    if (satdik === 'Madrasah Ibtidaiyah') {
+      // Ekstrak angka dari depan nama kelas (Cth: "1A" -> 1, "2B" -> 2)
+      const match = className.match(/^(\d+)/);
+      if (match) {
+        const tingkat = parseInt(match[1], 10);
+        if (tingkat >= 1 && tingkat <= 3) {
+          return 'Prasmanan'; // Kelas 1, 2, 3 Wajib Prasmanan
+        }
+      }
+    }
+    
+    // 3. Sisanya (MI 4-6, MTs, MA) menggunakan Kotak
     return 'Kotak'; 
   };
 
