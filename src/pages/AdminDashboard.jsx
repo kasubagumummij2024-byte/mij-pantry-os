@@ -120,6 +120,44 @@ export default function AdminDashboard() {
         <StatCard title="Alert Stok Dapur" value={stats.lowStock} unit="Item" icon="⚠️" color="bg-rose-500" />
       </div>
 
+      {/* ========================================== */}
+      {/* SHORTCUT AKSES CEPAT KE PORTAL UNIT LAIN   */}
+      {/* ========================================== */}
+      <div className="bg-white p-8 rounded-[2rem] shadow-sm border border-slate-100 mb-8">
+        <h3 className="text-lg font-black text-slate-800 mb-6 flex items-center gap-2">
+          <span>🚀</span> Pusat Komando Lintas Portal
+        </h3>
+        
+        {/* Grid Menu Portal */}
+        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
+          <PortalCard 
+            title="Parent Portal" icon="👨‍👩‍👧‍👦" url="/parent" 
+            color="bg-indigo-50 text-indigo-700 border-indigo-100 hover:bg-indigo-600 hover:text-white hover:border-indigo-600" 
+          />
+          <PortalCard 
+            title="Portal Wakasis" icon="🎓" url="/wakasis" 
+            color="bg-blue-50 text-blue-700 border-blue-100 hover:bg-blue-600 hover:text-white hover:border-blue-600" 
+          />
+          <PortalCard 
+            title="Portal Pantry" icon="🍳" url="/pantry" 
+            color="bg-amber-50 text-amber-700 border-amber-100 hover:bg-amber-500 hover:text-white hover:border-amber-500" 
+          />
+          <PortalCard 
+            title="Logistik & Gudang" icon="📦" url="/logistik" 
+            color="bg-emerald-50 text-emerald-700 border-emerald-100 hover:bg-emerald-500 hover:text-white hover:border-emerald-500" 
+          />
+          <PortalCard 
+            title="Pramubakti (QC)" icon="🧹" url="/pramubakti" 
+            color="bg-cyan-50 text-cyan-700 border-cyan-100 hover:bg-cyan-500 hover:text-white hover:border-cyan-500" 
+          />
+          <PortalCard 
+            title="Kepegawaian" icon="👥" url="/kepegawaian" 
+            color="bg-purple-50 text-purple-700 border-purple-100 hover:bg-purple-500 hover:text-white hover:border-purple-500" 
+          />
+        </div>
+      </div>
+      {/* ========================================== */}
+
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
         
         {/* GRAFIK PESANAN KATERING */}
@@ -197,5 +235,20 @@ function StatCard({ title, value, unit, icon, color }) {
         <span className="text-sm font-bold opacity-70 mb-2">{unit}</span>
       </div>
     </div>
+  );
+}
+
+// Tambahkan di baris paling bawah file AdminDashboard.jsx
+function PortalCard({ title, icon, url, color }) {
+  return (
+    <a 
+      href={url} 
+      target="_blank" 
+      rel="noopener noreferrer" 
+      className={`flex flex-col items-center justify-center p-6 rounded-[1.5rem] border transition-all duration-300 shadow-sm hover:shadow-xl cursor-pointer group ${color}`}
+    >
+      <span className="text-4xl mb-3 group-hover:scale-110 group-hover:-translate-y-2 transition-all duration-300">{icon}</span>
+      <span className="font-black text-[11px] uppercase tracking-widest text-center">{title}</span>
+    </a>
   );
 }
