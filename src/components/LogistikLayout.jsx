@@ -1,37 +1,15 @@
 import { useNavigate, Link, useLocation } from 'react-router-dom';
-import { useState, useEffect } from 'react';
-import { supabase } from '../lib/supabase'; // Sesuaikan path jika berbeda
+import { supabase } from '../lib/supabase';
+import { useProfile } from '../hooks/useProfile';
 
 export default function LogistikLayout({ children, title }) {
   const navigate = useNavigate();
   const location = useLocation();
+  const { profile: userProfile, getInitials } = useProfile();
 
   const handleLogout = async () => {
     await supabase.auth.signOut();
     navigate('/login');
-  };
-
-  const [userProfile, setUserProfile] = useState({ full_name: '', role: '', satdik_id: '' });
-
-  useEffect(() => {
-    const fetchProfile = async () => {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (session) {
-        const { data } = await supabase
-          .from('profiles')
-          .select('full_name, role, satdik_id')
-          .eq('id', session.user.id)
-          .single();
-        if (data) setUserProfile(data);
-      }
-    };
-    fetchProfile();
-  }, []);
-
-  // Fungsi untuk membuat inisial nama otomatis di foto profil (Misal: Agus Wahyudi -> AW)
-  const getInitials = (name) => {
-    if (!name) return '..';
-    return name.split(' ').map(n => n[0]).join('').substring(0, 2).toUpperCase();
   };
 
   const getMenuClass = (path) => {
@@ -78,7 +56,6 @@ export default function LogistikLayout({ children, title }) {
             <p className="text-sm text-slate-500 font-medium mt-1">Quality Control & Verifikasi Kedatangan Katering</p>
           </div>
           
-          {/* --- BLOK PROFILE POJOK KANAN ATAS --- */}
           <div className="flex items-center gap-3 px-4 py-2 bg-white rounded-2xl border border-slate-100 shadow-sm">
             <div className="text-right hidden md:block">
               <p className="text-sm font-bold text-slate-800">{userProfile.full_name || 'Memuat...'}</p>

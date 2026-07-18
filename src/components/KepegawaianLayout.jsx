@@ -1,37 +1,15 @@
 import { useNavigate, Link, useLocation } from 'react-router-dom';
-import { useState, useEffect } from 'react';
-import { supabase } from '../lib/supabase'; // Sesuaikan path jika berbeda
+import { supabase } from '../lib/supabase';
+import { useProfile } from '../hooks/useProfile';
 
 export default function KepegawaianLayout({ children, title }) {
   const navigate = useNavigate();
   const location = useLocation();
+  const { profile: userProfile, getInitials } = useProfile();
 
   const handleLogout = async () => {
     await supabase.auth.signOut();
     navigate('/login');
-  };
-
-  const [userProfile, setUserProfile] = useState({ full_name: '', role: '', satdik_id: '' });
-
-  useEffect(() => {
-    const fetchProfile = async () => {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (session) {
-        const { data } = await supabase
-          .from('profiles')
-          .select('full_name, role, satdik_id')
-          .eq('id', session.user.id)
-          .single();
-        if (data) setUserProfile(data);
-      }
-    };
-    fetchProfile();
-  }, []);
-
-  // Fungsi untuk membuat inisial nama otomatis di foto profil (Misal: Agus Wahyudi -> AW)
-  const getInitials = (name) => {
-    if (!name) return '..';
-    return name.split(' ').map(n => n[0]).join('').substring(0, 2).toUpperCase();
   };
 
   const getMenuClass = (path) => {
@@ -45,11 +23,8 @@ export default function KepegawaianLayout({ children, title }) {
 
   return (
     <div className="flex h-screen bg-[#f0fdfa] font-sans selection:bg-teal-100">
-      
-      {/* SIDEBAR KEPEGAWAIAN */}
       <aside className="w-72 p-4 flex flex-col h-full">
         <div className="bg-white rounded-[2rem] shadow-sm shadow-slate-200/50 flex-1 flex flex-col overflow-hidden border border-teal-50">
-          
           <div className="p-8 pb-6 flex items-center gap-4">
             <div className="bg-teal-50 p-2.5 rounded-2xl border border-teal-100">
               <span className="text-2xl">👥</span>
@@ -77,7 +52,6 @@ export default function KepegawaianLayout({ children, title }) {
         </div>
       </aside>
 
-      {/* KONTEN UTAMA */}
       <main className="flex-1 flex flex-col h-full overflow-hidden pr-4 py-4 pl-2">
         <header className="flex justify-between items-center mb-8 px-2 mt-2">
           <div>
@@ -85,7 +59,6 @@ export default function KepegawaianLayout({ children, title }) {
             <p className="text-sm text-slate-500 font-medium mt-1">Pusat Data Kehadiran Staf & Pendidik</p>
           </div>
           
-          {/* --- BLOK PROFILE POJOK KANAN ATAS --- */}
           <div className="flex items-center gap-3 px-4 py-2 bg-white rounded-2xl border border-slate-100 shadow-sm">
             <div className="text-right hidden md:block">
               <p className="text-sm font-bold text-slate-800">{userProfile.full_name || 'Memuat...'}</p>
@@ -103,7 +76,6 @@ export default function KepegawaianLayout({ children, title }) {
           {children}
         </div>
       </main>
-      
     </div>
   );
 }

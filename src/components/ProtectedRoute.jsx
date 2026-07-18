@@ -1,47 +1,8 @@
-import { useEffect, useState } from 'react';
-import { Navigate, useLocation } from 'react-router-dom';
-import { supabase } from '../lib/supabase';
+import { Navigate } from 'react-router-dom';
+import { useProfile } from '../hooks/useProfile';
 
 export default function ProtectedRoute({ children, allowedRoles }) {
-  const [loading, setLoading] = useState(true);
-  const [userRole, setUserRole] = useState(null);
-  const [isAuthenticated, setIsAuthenticated] = useState(false);
-  const location = useLocation();
-
-  useEffect(() => {
-    checkAuthAndRole();
-  }, [location.pathname]); // Cek ulang setiap kali URL berubah
-
-  const checkAuthAndRole = async () => {
-    setLoading(true);
-    try {
-      // 1. Cek apakah user sedang login
-      const { data: { session } } = await supabase.auth.getSession();
-
-      if (!session) {
-        setIsAuthenticated(false);
-        setLoading(false);
-        return;
-      }
-
-      setIsAuthenticated(true);
-
-      // 2. Ambil KTP (Role) user dari tabel profiles
-      const { data: profile, error } = await supabase
-        .from('profiles')
-        .select('role')
-        .eq('id', session.user.id)
-        .single();
-
-      if (!error && profile) {
-        setUserRole(profile.role);
-      }
-    } catch (error) {
-      console.error("Gagal memverifikasi akses:", error);
-    } finally {
-      setLoading(false);
-    }
-  };
+  const { profile, loading, isAuthenticated } = useProfile();
 
   // Tampilan saat Satpam sedang mengecek KTP
   if (loading) {
@@ -61,18 +22,18 @@ export default function ProtectedRoute({ children, allowedRoles }) {
   }
 
   // Jika user SUDAH login, tapi ROLE-nya TIDAK ADA di daftar izin -> Cegat & Lempar!
-  if (allowedRoles && !allowedRoles.includes(userRole)) {
-    // Arahkan kembali ke habitat aslinya berdasarkan role
-    if (userRole === 'admin') return <Navigate to="/admin" replace />;
-    if (userRole === 'pantry') return <Navigate to="/pantry/rekap" replace />;
-    if (userRole === 'logistik') return <Navigate to="/logistik" replace />;
-    if (userRole === 'kepegawaian') return <Navigate to="/kepegawaian" replace />;
-    if (userRole === 'satdik') return <Navigate to="/wakasis" replace />;
+  if (allowedRoles && !allowedRoles.includes(profile.role)) {
+    // Arahkan kembali ke habitat aslinya berdasarkan 5 role aplikasi
+    if (profile.role === 'admin') return <Navigate to="/admin" replace />;
+    if (profile.role === 'pantry') return <Navigate to="/pantry/rekap" replace />;
+    if (profile.role === 'logistik') return <Navigate to="/logistik" replace />;
+    if (profile.role === 'kepegawaian') return <Navigate to="/kepegawaian" replace />;
+    if (profile.role === 'satdik') return <Navigate to="/wakasis" replace />;
     
     // Jika role tidak dikenali, lempar ke depan
     return <Navigate to="/" replace />; 
   }
 
-  // PINTU TERBUKA: Jika lolos semua hadangan, izinkan masuk ke halaman yang dituju
+  // PINTU TERBUKA
   return children;
 }
