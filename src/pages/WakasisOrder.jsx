@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { supabase } from '../lib/supabase';
+import { extractGradeLevel, getServeType } from '../lib/dataUtils';
 import WakasisLayout from '../components/WakasisLayout';
 
 export default function WakasisOrder() {
@@ -66,25 +67,8 @@ export default function WakasisOrder() {
   };
 
   const getDefaultServeType = (satdik, className) => {
-    // 1. Wajib Prasmanan untuk KB dan RA
-    if (satdik === 'Kelompok Bermain' || satdik === 'Raudhatul Athfal') {
-      return 'Prasmanan';
-    }
-    
-    // 2. Cek Khusus untuk Madrasah Ibtidaiyah Kelas 1 - 3
-    if (satdik === 'Madrasah Ibtidaiyah') {
-      // Ekstrak angka dari depan nama kelas (Cth: "1A" -> 1, "2B" -> 2)
-      const match = className.match(/^(\d+)/);
-      if (match) {
-        const tingkat = parseInt(match[1], 10);
-        if (tingkat >= 1 && tingkat <= 3) {
-          return 'Prasmanan'; // Kelas 1, 2, 3 Wajib Prasmanan
-        }
-      }
-    }
-    
-    // 3. Sisanya (MI 4-6, MTs, MA) menggunakan Kotak
-    return 'Kotak'; 
+    // Memanggil otak utama di dataUtils.js
+    return getServeType(satdik, className);
   };
 
   const loadInitialData = async () => {

@@ -66,16 +66,15 @@ export default function StudentsManagement() {
     setPage(1);
   };
 
-  // --- FUNGSI BAWAAN: DOWNLOAD TEMPLATE SISWA BARU ---
+  // --- FUNGSI BARU: DOWNLOAD TEMPLATE SISWA STATIS ---
   const handleDownloadTemplate = () => {
-    const templateData = [
-      { NIS: '10112233', Nama: 'Budi Santoso', Satdik: 'MTs', Kelas: '7A' },
-      { NIS: '10112234', Nama: 'Siti Aminah', Satdik: 'MA', Kelas: '10B' }
-    ];
-    const worksheet = XLSX.utils.json_to_sheet(templateData);
-    const workbook = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(workbook, worksheet, "Template_Siswa");
-    XLSX.writeFile(workbook, "Template_Upload_Siswa.xlsx");
+    // Membuat elemen link tersembunyi untuk memicu download file dari folder public
+    const link = document.createElement('a');
+    link.href = '/Template_Upload_Siswa.xlsx'; // Ini akan mencari file di folder public
+    link.setAttribute('download', 'Template_Upload_Siswa.xlsx'); // Nama file saat diunduh
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
   };
 
   // --- FUNGSI BARU: EXPORT DATA UNTUK MUTASI TAHUNAN ---
