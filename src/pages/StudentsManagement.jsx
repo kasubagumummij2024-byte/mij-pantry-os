@@ -181,57 +181,32 @@ export default function StudentsManagement() {
     reader.readAsBinaryString(file);
   };
 
-  // --- FUNGSI UNDUH BUKTI PENDAFTARAN ORANG TUA ---
   const handleDownloadLogPendaftaran = async () => {
     setLoading(true);
     try {
-      // Tarik data registrasi dan gabungkan dengan nama siswa
-      const { data: logs, error } = await supabase
-        .from('catering_registrations')
-        .select(`
-          created_at,
-          parent_email,
-          is_catering_active,
-          academic_year,
-          registered_class,
-          students ( nis, name, satdik_id )
-        `)
-        .order('created_at', { ascending: false });
+      const { data, error } = await supabase.rpc('get_catering_registrations_log');
 
       if (error) throw error;
-      if (!logs || logs.length === 0) return alert("Belum ada data pendaftaran dari Orang Tua.");
+      if (!data || data.length === 0) return alert("Belum ada data pendaftaran.");
 
-      // Format datanya agar rapi di Excel
-      const excelData = logs.map((log, index) => {
-        // Rapikan format tanggal dan jam
-        const dateObj = new Date(log.created_at);
-        const waktuDaftar = dateObj.toLocaleString('id-ID', { 
-          day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' 
-        });
+      const excelData = data.map((log, index) => ({
+        'No': index + 1,
+        'Waktu': new Date(log.created_at).toLocaleString('id-ID'),
+        'Email': log.parent_email,
+        'NIS': log.nis || '-',
+        'Nama Siswa': log.student_name || 'Data Terhapus',
+        'Unit': `${log.satdik_id || '-'} (${log.registered_class})`,
+        'Status': log.is_catering_active ? '✅ IKUT' : '🛑 TIDAK',
+        'Tahun': log.academic_year
+      }));
 
-        return {
-          'No': index + 1,
-          'Waktu Pengisian Form': waktuDaftar,
-          'Akun Email (Pelaku)': log.parent_email,
-          'NIS Siswa': log.students?.nis || '-',
-          'Nama Siswa': log.students?.name || 'Data Siswa Terhapus',
-          'Unit & Kelas': `${log.students?.satdik_id || '-'} (${log.registered_class})`,
-          'Status Dipilih': log.is_catering_active ? '✅ IKUT KATERING' : '🛑 TIDAK IKUT',
-          'Tahun Ajaran': log.academic_year
-        };
-      });
-
-      // Buat dan unduh Excel
       const worksheet = XLSX.utils.json_to_sheet(excelData);
       const workbook = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(workbook, worksheet, "Log_Bukti_Pendaftaran");
+      XLSX.utils.book_append_sheet(workbook, worksheet, "Log_Pendaftaran");
+      XLSX.writeFile(workbook, "Log_Pendaftaran_Katering.xlsx");
       
-      // Atur lebar kolom
-      worksheet['!cols'] = [{ wch: 5 }, { wch: 30 }, { wch: 30 }, { wch: 15 }, { wch: 35 }, { wch: 25 }, { wch: 20 }, { wch: 15 }];
-
-      XLSX.writeFile(workbook, `Log_Bukti_Pendaftaran_Katering_${new Date().getFullYear()}.xlsx`);
     } catch (error) {
-      alert("Gagal mengunduh log: " + error.message);
+      alert("Gagal ambil log: " + error.message);
     } finally {
       setLoading(false);
     }
