@@ -6,11 +6,6 @@ import { useProfile } from '../hooks/useProfile'; // Sesuaikan path-nya jika per
 
 export default function WakasisOrder() {
   const { profile } = useProfile(); // Ambil data profile dari hook
-  // Pastikan baris ini ada:
-  const [selectedWeek, setSelectedWeek] = useState('');
-  // TAMBAHKAN ATAU PASTIKAN BARIS INI ADA:
-  const [selectedDate, setSelectedDate] = useState(new Date().toISOString().split('T')[0]);
-  const [orderData, setOrderData] = useState([]);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [orderDate, setOrderDate] = useState('');
@@ -279,27 +274,38 @@ export default function WakasisOrder() {
   };
 
   const handleSubmit = async () => {
-    if (!profile) {
-      return alert("Data profil belum dimuat, mohon tunggu sebentar.");
-    }
+    // 1. Validasi
+    if (!profile) return alert("Data profil belum dimuat.");
+    if (!orderDate) return alert("Pilih tanggal pesanan (Untuk Tanggal / Hari) terlebih dahulu!");
     
-    setLoading(true);
+    // 2. Format / Translate data dari frontend ke format database
+    const payloadData = classOrders.map(row => ({
+      class_name: row.className,
+      total_students: row.totalStudents,
+      total_netto: Math.max(0, row.totalStudents - row.absentFasting),
+      serve_type: row.serveType,
+      special_request: row.menuRequest
+    }));
+
+    // LOG untuk memastikan datanya sekarang berisi!
+    console.log("DEBUG - Target Date:", orderDate);
+    console.log("DEBUG - Order Data (Payload):", payloadData);
+
+    setSubmitting(true);
     try {
-      // Pastikan parameter di bawah ini cocok dengan fungsi SQL
       const { error } = await supabase.rpc('update_wakasis_orders', {
         p_satdik_id: profile.satdik_id,
-        p_target_date: selectedDate, // <-- Pastikan ini berisi tanggal yang dipilih (misal '2026-07-20')
-        p_new_orders: orderData
+        p_target_date: orderDate, // <-- Menggunakan orderDate yang benar
+        p_new_orders: payloadData // <-- Mengirim data yang sudah diformat
       });
 
       if (error) throw error;
-
       alert("Pesanan berhasil diperbarui!");
     } catch (err) {
       console.error("Gagal update:", err.message);
-      alert("Terjadi kesalahan saat menyimpan data. Silakan coba lagi.");
+      alert("Error: " + err.message);
     } finally {
-      setLoading(false);
+      setSubmitting(false);
     }
   };
 
