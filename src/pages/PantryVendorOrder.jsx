@@ -56,10 +56,15 @@ export default function PantryVendorOrder() {
 
       if (orders && mappings) {
         orders.forEach(order => {
-          let matchedRule = mappings.find(m => m.target_type === 'class' && m.target_value === order.class_name);
+          // --- REVISI LOGIKA PENCARI MATCHING (SINKRON DENGAN DATABASE) ---
+          // 1. Cek apakah ada aturan khusus untuk kelas ini
+          let matchedRule = mappings.find(m => m.target_type === 'Kelas Spesifik' && m.target_value === order.class_name);
+          
+          // 2. Jika tidak ada aturan kelas khusus, gunakan aturan global (Unit Pendidikan)
           if (!matchedRule) {
-            matchedRule = mappings.find(m => m.target_type === 'satdik' && m.target_value === order.satdik_id);
+            matchedRule = mappings.find(m => m.target_type === 'Unit Pendidikan' && m.target_value === order.satdik_id);
           }
+          // ---------------------------------------------------------------
 
           if (matchedRule && matchedRule.vendor_id === selectedVendor) {
             
@@ -69,7 +74,6 @@ export default function PantryVendorOrder() {
 
             const tgl = order.order_date;
             
-            // --- LOGIKA REVISI: TAMBAHKAN OBJEK SATDIK UNTUK GROUPING ---
             if (!tempDaily[tgl]) {
               tempDaily[tgl] = { box: 0, prasmanan: 0, total: 0, satdik: {}, notes: [] };
             }
@@ -78,27 +82,24 @@ export default function PantryVendorOrder() {
             if (!tempDaily[tgl].satdik[satdikName]) {
               tempDaily[tgl].satdik[satdikName] = { box: 0, prasmanan: 0 };
             }
-            // -------------------------------------------------------------
 
             const tipe = (order.serve_type || '').toLowerCase();
-            // REVISI PENTING: Gunakan porsi_masak (beku) jika ada, jika tidak gunakan total_netto
             const netto = order.porsi_masak != null ? order.porsi_masak : (order.total_netto || 0);
 
             const isBox = tipe.includes('box') || tipe.includes('kotak');
 
             if (isBox) {
               tempDaily[tgl].box += netto;
-              tempDaily[tgl].satdik[satdikName].box += netto; // Grouping per satdik
+              tempDaily[tgl].satdik[satdikName].box += netto; 
               sumBoxOverall += netto;
             } else {
               tempDaily[tgl].prasmanan += netto;
-              tempDaily[tgl].satdik[satdikName].prasmanan += netto; // Grouping per satdik
+              tempDaily[tgl].satdik[satdikName].prasmanan += netto; 
               sumPrasmananOverall += netto;
             }
             tempDaily[tgl].total += netto;
             
             if (order.special_request && order.special_request.trim() !== '' && order.special_request !== 'Menu Standar') {
-              // Menambahkan detail jumlah dan tipe ke dalam catatan
               const displayType = isBox ? 'Box' : 'Prasmanan';
               tempDaily[tgl].notes.push(`- Kelas ${order.class_name}: ${order.special_request} *(${netto} ${displayType})*`);
             }
@@ -132,14 +133,12 @@ export default function PantryVendorOrder() {
 
       const vendorData = vendors.find(v => v.id === selectedVendor);
       
-      // --- LOGIKA REVISI FORMAT STRING (MESSAGE BUILDER) ---
       let template = `Assalamu'alaikum Wr. Wb. *${vendorData?.brand || 'Mitra Katering'}*,\n\nBerikut adalah Surat Pesanan Resmi (PO) Katering MIJ untuk periode:\n🗓️ *${formatTanggalIndo(startDate)}* s.d *${formatTanggalIndo(endDate)}*\n\n*--- RINCIAN PESANAN HARIAN ---*\n`;
       
       Object.keys(tempDaily).sort().forEach(date => {
         const d = tempDaily[date];
         template += `\n📅 *${formatTanggalIndo(date)}*\n`;
         
-        // Render Box dan Rinciannya
         template += `🍱 Format Box: *${d.box} Porsi*\n`;
         if (d.box > 0) {
           Object.keys(d.satdik).forEach(s => {
@@ -147,7 +146,6 @@ export default function PantryVendorOrder() {
           });
         }
         
-        // Render Prasmanan dan Rinciannya
         template += `🍲 Format Prasmanan: *${d.prasmanan} Porsi*\n`;
         if (d.prasmanan > 0) {
           Object.keys(d.satdik).forEach(s => {
@@ -161,7 +159,6 @@ export default function PantryVendorOrder() {
       });
 
       template += `\n*📦 GRAND TOTAL PERIODE INI = ${grandTotal} Porsi*\n\nSesuai dengan pemetaan yang telah ditetapkan. Mohon disiapkan dengan baik dan dikirim tepat waktu ke Dapur Pusat MIJ.\n\nTerima kasih! 🙏\n\nWassalamu'alaikum Wr. Wb.`;
-      // --------------------------------------------------------
 
       setMessageFormat(template);
     } catch (error) {
