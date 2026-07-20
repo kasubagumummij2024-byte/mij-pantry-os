@@ -122,18 +122,21 @@ export default function VendorMapping() {
 
       if (routingType === 'satdik') {
         if (!selectedSatdik) throw new Error("Pilih Unit Pendidikan!");
-        payloads.push({ target_type: 'Unit Pendidikan', target_name: selectedSatdik, vendor_id: selectedVendor });
+        // REVISI: target_name diubah jadi target_value
+        payloads.push({ target_type: 'Unit Pendidikan', target_value: selectedSatdik, vendor_id: selectedVendor });
       } 
       else if (routingType === 'pegawai') {
         if (!pegawaiGroup) throw new Error("Ketikkan grup/nama pegawai!");
-        payloads.push({ target_type: 'Grup Pegawai', target_name: pegawaiGroup, vendor_id: selectedVendor });
+        // REVISI: target_name diubah jadi target_value
+        payloads.push({ target_type: 'Grup Pegawai', target_value: pegawaiGroup, vendor_id: selectedVendor });
       } 
       else if (routingType === 'custom_kelas') {
         if (checkedClasses.length === 0) throw new Error("Minimal centang 1 kelas untuk dibuatkan aturannya!");
         // Generate banyak payload sekaligus sesuai jumlah centang
         payloads = checkedClasses.map(className => ({
           target_type: 'Kelas Spesifik',
-          target_name: className,
+          // REVISI: target_name diubah jadi target_value
+          target_value: className,
           vendor_id: selectedVendor
         }));
       }
@@ -166,7 +169,8 @@ export default function VendorMapping() {
   // Filter Table Data
   const filteredMappings = mappings.filter(m => {
     const matchKat = filterKategori ? m.target_type === filterKategori : true;
-    const matchTarget = filterTarget ? m.target_name.toLowerCase().includes(filterTarget.toLowerCase()) : true;
+    // REVISI: m.target_name diubah jadi m.target_value
+    const matchTarget = filterTarget ? m.target_value?.toLowerCase().includes(filterTarget.toLowerCase()) : true;
     const matchVendor = filterVendor ? m.vendors?.name?.toLowerCase().includes(filterVendor.toLowerCase()) : true;
     return matchKat && matchTarget && matchVendor;
   });
@@ -236,7 +240,8 @@ export default function VendorMapping() {
                   filteredMappings.map((map) => (
                     <tr key={map.id} className="hover:bg-slate-50/50 transition-colors border-b border-slate-50 group">
                       <td className="p-4 text-xs font-black text-indigo-600 uppercase tracking-wider">{map.target_type}</td>
-                      <td className="p-4 text-sm font-bold text-slate-800">{map.target_name}</td>
+                      {/* REVISI: map.target_name diubah jadi map.target_value */}
+                      <td className="p-4 text-sm font-bold text-slate-800">{map.target_value}</td>
                       <td className="p-4 font-bold text-slate-700">🍲 {map.vendors?.name || 'Vendor Terhapus'}</td>
                       <td className="p-4 text-right">
                         <button onClick={() => handleDelete(map.id)} className="text-xs font-bold text-rose-500 hover:text-white bg-transparent hover:bg-rose-500 px-3 py-1.5 rounded-lg transition opacity-100 lg:opacity-0 group-hover:opacity-100">Hapus</button>
