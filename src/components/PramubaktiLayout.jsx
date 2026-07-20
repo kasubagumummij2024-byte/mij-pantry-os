@@ -1,10 +1,14 @@
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '../lib/supabase';
 import { useProfile } from '../hooks/useProfile';
+import { useState } from 'react'; // Pastikan useState diimpor
+import UbahPasswordModal from './UbahPasswordModal'; // Sesuaikan path jika perlu
 
 export default function PramubaktiLayout({ children, title }) {
   const navigate = useNavigate();
   const { profile: userProfile, getInitials } = useProfile();
+
+  const [isPasswordModalOpen, setIsPasswordModalOpen] = useState(false);
 
   const handleLogout = async () => {
     await supabase.auth.signOut();
@@ -42,7 +46,17 @@ export default function PramubaktiLayout({ children, title }) {
 
           <div className="hidden md:block w-px h-8 bg-slate-200 mx-1"></div>
 
-          <button onClick={handleLogout} className="bg-rose-50 text-rose-600 px-3 md:px-4 py-2 md:py-2.5 rounded-xl text-[10px] md:text-xs font-bold hover:bg-rose-500 hover:text-white transition shadow-sm active:scale-95 shrink-0 flex items-center gap-1.5">
+          {/* Tombol Ubah Password (Icon untuk Mobile, Teks untuk Desktop) */}
+          <button 
+            onClick={() => setIsPasswordModalOpen(true)}
+            className="bg-slate-100 text-slate-600 px-3 md:px-4 py-2 md:py-2.5 rounded-xl text-[10px] md:text-xs font-bold hover:bg-slate-200 hover:text-slate-800 transition shadow-sm active:scale-95 flex items-center gap-1.5"
+          >
+            <span className="hidden sm:inline">🔐 Password</span>
+            <span className="sm:hidden">🔐</span>
+          </button>
+
+          {/* Tombol Keluar */}
+          <button onClick={handleLogout} className="bg-rose-50 text-rose-600 px-3 md:px-4 py-2 md:py-2.5 rounded-xl text-[10px] md:text-xs font-bold hover:bg-rose-500 hover:text-white transition shadow-sm active:scale-95 flex items-center gap-1.5">
             <span className="hidden sm:inline">Keluar</span>
             <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4 sm:hidden" viewBox="0 0 20 20" fill="currentColor">
               <path fillRule="evenodd" d="M3 3a1 1 0 00-1 1v12a1 1 0 102 0V4a1 1 0 00-1-1zm10.293 9.293a1 1 0 001.414 1.414l3-3a1 1 0 000-1.414l-3-3a1 1 0 10-1.414 1.414L14.586 9H7a1 1 0 100 2h7.586l-1.293 1.293z" clipRule="evenodd" />
@@ -57,6 +71,13 @@ export default function PramubaktiLayout({ children, title }) {
           {children}
         </div>
       </main>
+
+      {/* Panggil Modal di luar hirarki layout utama agar tidak tertutup z-index */}
+      <UbahPasswordModal 
+        isOpen={isPasswordModalOpen} 
+        onClose={() => setIsPasswordModalOpen(false)} 
+      />
+      
     </div>
   );
 }

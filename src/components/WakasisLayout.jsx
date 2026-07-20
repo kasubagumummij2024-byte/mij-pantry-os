@@ -2,11 +2,15 @@ import { useNavigate, Link, useLocation } from 'react-router-dom';
 import { supabase } from '../lib/supabase';
 import { useProfile } from '../hooks/useProfile';
 import logoMij from '../assets/logo-mij.png';
+import { useState } from 'react'; // Pastikan useState diimpor
+import UbahPasswordModal from './UbahPasswordModal'; // Sesuaikan path jika perlu
 
 export default function WakasisLayout({ children, title }) {
   const navigate = useNavigate();
   const location = useLocation();
   const { profile: userProfile, getInitials } = useProfile();
+
+  const [isPasswordModalOpen, setIsPasswordModalOpen] = useState(false);
 
   const handleLogout = async () => {
     await supabase.auth.signOut();
@@ -55,10 +59,19 @@ export default function WakasisLayout({ children, title }) {
             </Link>
           </nav>
           
-          <div className="p-4 mt-auto">
+          <div className="p-4 mt-auto space-y-2">
+            {/* Tombol Ubah Password */}
+            <button 
+              onClick={() => setIsPasswordModalOpen(true)}
+              className="w-full flex items-center justify-center gap-2 bg-slate-100 text-slate-600 px-4 py-3 rounded-2xl hover:bg-slate-200 hover:text-slate-800 transition duration-300 font-bold text-sm"
+            >
+              🔐 Ubah Password
+            </button>
+
+            {/* Tombol Keluar (Sudah ada sebelumnya) */}
             <button 
               onClick={handleLogout} 
-              className="w-full flex items-center justify-center gap-2 bg-rose-50 text-rose-600 px-4 py-3.5 rounded-2xl hover:bg-rose-500 hover:text-white transition duration-300 font-bold text-sm shadow-sm"
+              className="w-full flex items-center justify-center gap-2 bg-rose-50 text-rose-600 px-4 py-3 rounded-2xl hover:bg-rose-500 hover:text-white transition duration-300 font-bold text-sm shadow-sm"
             >
               Keluar Sesi
             </button>
@@ -90,6 +103,13 @@ export default function WakasisLayout({ children, title }) {
           {children}
         </div>
       </main>
+
+      {/* Panggil Modal di luar hirarki layout utama agar tidak tertutup z-index */}
+      <UbahPasswordModal 
+        isOpen={isPasswordModalOpen} 
+        onClose={() => setIsPasswordModalOpen(false)} 
+      />
+
     </div>
   );
 }
