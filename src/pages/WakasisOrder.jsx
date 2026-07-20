@@ -2,8 +2,10 @@ import { useState, useEffect } from 'react';
 import { supabase } from '../lib/supabase';
 import { extractGradeLevel, getServeType } from '../lib/dataUtils';
 import WakasisLayout from '../components/WakasisLayout';
+import { useProfile } from '../hooks/useProfile'; // Sesuaikan path-nya jika perlu
 
 export default function WakasisOrder() {
+  const { profile } = useProfile(); // Ambil data profile dari hook
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [orderDate, setOrderDate] = useState('');
@@ -272,13 +274,17 @@ export default function WakasisOrder() {
   };
 
   const handleSubmit = async () => {
+    // 2. Tambahkan pengecekan profil
+    if (!profile) {
+      return alert("Data profil belum dimuat, mohon tunggu sebentar.");
+    }
+    
     setLoading(true);
     try {
-      // Panggil fungsi RPC yang sudah kita buat di database
       const { error } = await supabase.rpc('update_wakasis_orders', {
-        p_satdik_id: userProfile.satdik_id, // Asumsi dari data profil
-        p_week_id: selectedWeek,           // Variabel minggu yang dipilih
-        p_new_orders: orderData            // Array/Object data pesananmu
+        p_satdik_id: profile.satdik_id, // 3. Gunakan profile.satdik_id
+        p_week_id: selectedWeek,
+        p_new_orders: orderData
       });
 
       if (error) throw error;
