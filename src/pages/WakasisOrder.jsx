@@ -6,6 +6,11 @@ import { useProfile } from '../hooks/useProfile'; // Sesuaikan path-nya jika per
 
 export default function WakasisOrder() {
   const { profile } = useProfile(); // Ambil data profile dari hook
+  // Pastikan baris ini ada:
+  const [selectedWeek, setSelectedWeek] = useState('');
+  // TAMBAHKAN ATAU PASTIKAN BARIS INI ADA:
+  const [selectedDate, setSelectedDate] = useState(new Date().toISOString().split('T')[0]);
+  const [orderData, setOrderData] = useState([]);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [orderDate, setOrderDate] = useState('');
@@ -274,16 +279,16 @@ export default function WakasisOrder() {
   };
 
   const handleSubmit = async () => {
-    // 2. Tambahkan pengecekan profil
     if (!profile) {
       return alert("Data profil belum dimuat, mohon tunggu sebentar.");
     }
     
     setLoading(true);
     try {
+      // Pastikan parameter di bawah ini cocok dengan fungsi SQL
       const { error } = await supabase.rpc('update_wakasis_orders', {
-        p_satdik_id: profile.satdik_id, // 3. Gunakan profile.satdik_id
-        p_week_id: selectedWeek,
+        p_satdik_id: profile.satdik_id,
+        p_target_date: selectedDate, // <-- Pastikan ini berisi tanggal yang dipilih (misal '2026-07-20')
         p_new_orders: orderData
       });
 
