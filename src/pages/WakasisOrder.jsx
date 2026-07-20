@@ -271,68 +271,24 @@ export default function WakasisOrder() {
     return classOrders.reduce((sum, row) => sum + Math.max(0, row.totalStudents - row.absentFasting), 0);
   };
 
-  const handleSubmit = async (e) => {
-    e.preventDefault();
-    if (!orderDate) return alert("Pilih tanggal pesanan terlebih dahulu!");
-    
-    if (orderDate < minDate || orderDate > maxDate) {
-      return alert(`⛔ Tanggal tidak valid! Anda hanya diizinkan membuat pesanan untuk Pekan Depan (${formatTanggalIndo(minDate)} s/d ${formatTanggalIndo(maxDate)}).`);
-    }
-
-    const grandTotal = calculateGrandTotal();
-    if (grandTotal === 0) {
-      const isConfirmed = window.confirm("⚠️ Grand Total pesanan Anda adalah 0 (Nol) Porsi.\n\nApakah Anda yakin HARI TERSEBUT LIBUR untuk seluruh kelas? Data akan dikirim ke Dapur sebagai data hari Libur.");
-      if (!isConfirmed) return;
-    }
-
-    setSubmitting(true);
-    
+  const handleSubmit = async () => {
+    setLoading(true);
     try {
-      const { data: lockCheck } = await supabase.from('order_locks').select('is_weekly_locked').limit(1).maybeSingle();
-      if (lockCheck && lockCheck.is_weekly_locked) {
-        setIsLocked(true); 
-        setSubmitting(false);
-        return alert("⛔ MAAF! Dapur Pusat baru saja menutup akses pesanan. Data Anda tidak dapat dikirim.");
-      }
-
-      const { data: { user } } = await supabase.auth.getUser();
-      
-      // --- PENCEGAHAN DUPLIKAT: HAPUS DATA LAMA SEBELUM INSERT DATA BARU ---
-      await supabase
-        .from('orders')
-        .delete()
-        .eq('order_date', orderDate)
-        .eq('satdik_id', satdikName);
-      // ---------------------------------------------------------------------
-
-      // REVISI: Menyertakan 'total_students' ke dalam payload database
-      const payloads = classOrders.map(row => {
-        const netto = Math.max(0, row.totalStudents - row.absentFasting);
-        return {
-          order_date: orderDate,
-          satdik_id: satdikName,
-          class_name: row.className,
-          total_netto: netto,
-          total_students: row.totalStudents, // <--- TAMBAHAN BARU
-          serve_type: row.serveType,
-          special_request: (netto === 0 && !row.menuRequest) ? 'Libur' : row.menuRequest, 
-          status: 'Menunggu',
-          user_id: user.id
-        };
+      // Panggil fungsi RPC yang sudah kita buat di database
+      const { error } = await supabase.rpc('update_wakasis_orders', {
+        p_satdik_id: userProfile.satdik_id, // Asumsi dari data profil
+        p_week_id: selectedWeek,           // Variabel minggu yang dipilih
+        p_new_orders: orderData            // Array/Object data pesananmu
       });
 
-      const { error } = await supabase.from('orders').insert(payloads);
       if (error) throw error;
 
-      alert(`Berhasil! Rincian pesanan untuk tanggal ${formatTanggalIndo(orderDate)} telah disimpan di Dapur Pusat.`);
-      
-      resetFormToDefault();
-      setOrderDate('');
-      
-    } catch (error) {
-      alert("Gagal mengirim pesanan: " + error.message);
+      alert("Pesanan berhasil diperbarui!");
+    } catch (err) {
+      console.error("Gagal update:", err.message);
+      alert("Terjadi kesalahan saat menyimpan data. Silakan coba lagi.");
     } finally {
-      setSubmitting(false);
+      setLoading(false);
     }
   };
 

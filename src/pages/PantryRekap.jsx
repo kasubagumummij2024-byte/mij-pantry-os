@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { supabase } from '../lib/supabase';
 import PantryLayout from '../components/PantryLayout';
 import * as XLSX from 'xlsx';
+import Swal from 'sweetalert2';
 
 export default function PantryRekap() {
   const [activeTab, setActiveTab] = useState('harian');
@@ -95,7 +96,29 @@ export default function PantryRekap() {
   };
 
   const handleConfirmOrder = async (o) => {
-    if (!isWeeklyLocked) return alert("Kunci form pesanan pekanan terlebih dahulu di Dashboard Dapur Utama!");
+    if (!isWeeklyLocked) {
+      return Swal.fire({
+        icon: 'warning',
+        title: 'Akses Terkunci',
+        text: 'Kunci form pesanan pekanan terlebih dahulu di Dashboard Dapur Utama!',
+        confirmButtonColor: '#f97316'
+      });
+    }
+
+    // Tambahan dialog konfirmasi untuk mencegah salah klik
+    const result = await Swal.fire({
+      title: 'Konfirmasi Pesanan',
+      text: `Proses pesanan untuk ${o.satdik_id} kelas ${o.class_name || 'Total'}?`,
+      icon: 'question',
+      showCancelButton: true,
+      confirmButtonColor: '#10b981',
+      cancelButtonColor: '#94a3b8',
+      confirmButtonText: 'Ya, Proses',
+      cancelButtonText: 'Batal'
+    });
+
+    if (!result.isConfirmed) return;
+
     try {
       const finalPorsi = getPorsiMasak(o); 
       const { error } = await supabase.from('orders').update({ 
@@ -104,35 +127,89 @@ export default function PantryRekap() {
       }).eq('id', o.id);
       
       if (error) throw error;
+      
+      Swal.fire({
+        icon: 'success',
+        title: 'Diproses!',
+        text: 'Pesanan berhasil dikonfirmasi.',
+        timer: 1500,
+        showConfirmButton: false
+      });
       fetchData(); 
     } catch (error) {
-      alert("Gagal mengonfirmasi pesanan: " + error.message);
+      Swal.fire({
+        icon: 'error',
+        title: 'Gagal',
+        text: "Gagal mengonfirmasi pesanan: " + error.message,
+        confirmButtonColor: '#f43f5e'
+      });
     }
   };
 
   const handleConfirmAllFiltered = async () => {
-    if (!isWeeklyLocked) return alert("Kunci form pesanan pekanan terlebih dahulu di Dashboard Dapur Utama!");
+    if (!isWeeklyLocked) {
+      return Swal.fire({
+        icon: 'warning',
+        title: 'Akses Terkunci',
+        text: 'Kunci form pesanan pekanan terlebih dahulu di Dashboard Dapur Utama!',
+        confirmButtonColor: '#f97316' // Warna orange
+      });
+    }
 
     const pendingOrders = filteredOrders.filter(o => o.status === 'Menunggu' || !o.status);
-    if (pendingOrders.length === 0) return alert("Semua pesanan sesuai filter Anda sudah dikonfirmasi!");
+    if (pendingOrders.length === 0) {
+      return Swal.fire({
+        icon: 'info',
+        title: 'Sudah Selesai',
+        text: 'Semua pesanan sesuai filter Anda sudah dikonfirmasi!',
+        confirmButtonColor: '#3b82f6' // Warna biru
+      });
+    }
 
-    const isConfirm = window.confirm(`Anda akan mengonfirmasi ${pendingOrders.length} pesanan sekaligus.\n\nPorsi masak akan dihitung dan dikunci secara otomatis. Lanjutkan?`);
-    if (!isConfirm) return;
+    // Mengganti window.confirm dengan Dialog Konfirmasi SweetAlert2
+    const result = await Swal.fire({
+      title: 'Konfirmasi Massal',
+      text: `Anda akan mengonfirmasi ${pendingOrders.length} pesanan sekaligus. Porsi masak akan dihitung secara otomatis. Lanjutkan?`,
+      icon: 'question',
+      showCancelButton: true,
+      confirmButtonColor: '#10b981', // Warna emerald-500
+      cancelButtonColor: '#f43f5e', // Warna rose-500
+      confirmButtonText: 'Ya, Proses Sekarang!',
+      cancelButtonText: 'Batal'
+    });
+
+    if (!result.isConfirmed) return;
 
     setLoading(true);
     try {
-      const updatePromises = pendingOrders.map(o => {
-        return supabase.from('orders').update({ 
-          status: 'Diproses', 
-          porsi_masak: getPorsiMasak(o) 
-        }).eq('id', o.id);
+      const payload = pendingOrders.map(o => ({
+        id: o.id,
+        porsi_masak: getPorsiMasak(o)
+      }));
+
+      const { error } = await supabase.rpc('confirm_bulk_orders', { 
+        p_orders: payload 
       });
 
-      await Promise.all(updatePromises);
-      alert("Berhasil mengonfirmasi pesanan masal!");
+      if (error) throw error;
+      
+      // Mengganti alert sukses dengan Toast Otomatis Hilang (Masa pakai: 2 detik)
+      Swal.fire({
+        icon: 'success',
+        title: 'Berhasil!',
+        text: 'Berhasil mengonfirmasi pesanan masal!',
+        timer: 2000,
+        showConfirmButton: false
+      });
+      
       fetchData();
     } catch (error) {
-      alert("Gagal konfirmasi massal: " + error.message);
+      Swal.fire({
+        icon: 'error',
+        title: 'Gagal',
+        text: "Terjadi kesalahan: " + error.message,
+        confirmButtonColor: '#f43f5e'
+      });
     } finally {
       setLoading(false);
     }
@@ -159,11 +236,24 @@ export default function PantryRekap() {
       }).eq('id', o.id);
 
       if (error) throw error;
-      alert("Pesanan berhasil disesuaikan! Notifikasi akan dikirim ke Wakasis.");
+      
+      Swal.fire({
+        icon: 'success',
+        title: 'Revisi Tersimpan',
+        text: 'Pesanan berhasil disesuaikan! Notifikasi akan dikirim ke Wakasis.',
+        timer: 2500,
+        showConfirmButton: false
+      });
+      
       setEditModal({ isOpen: false, data: null });
       fetchData();
     } catch (error) {
-      alert("Gagal menyimpan revisi: " + error.message);
+      Swal.fire({
+        icon: 'error',
+        title: 'Gagal Menyimpan',
+        text: "Gagal menyimpan revisi: " + error.message,
+        confirmButtonColor: '#f43f5e'
+      });
     } finally {
       setSubmittingEdit(false);
     }
@@ -180,7 +270,15 @@ export default function PantryRekap() {
   const currentData = filteredOrders.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage);
 
   const handleExportExcel = () => {
-    if (orders.length === 0) return alert("Tidak ada data untuk diekspor.");
+    if (orders.length === 0) {
+      return Swal.fire({
+        icon: 'info',
+        title: 'Data Kosong',
+        text: 'Tidak ada data untuk diekspor ke Excel.',
+        confirmButtonColor: '#3b82f6'
+      });
+    }
+    
     const excelData = orders.map((o, index) => {
       const dataNetto = o.is_edited_by_pantry ? o.original_netto : o.total_netto;
       const dbTotal = o.total_students || dataNetto; 
@@ -197,6 +295,7 @@ export default function PantryRekap() {
         'Status': o.status
       };
     });
+    
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(excelData), "Laporan_Katering");
     XLSX.writeFile(wb, `Rekap_MIJ_${new Date().toISOString().split('T')[0]}.xlsx`);
