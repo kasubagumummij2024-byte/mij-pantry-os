@@ -105,7 +105,6 @@ export default function PantryRekap() {
       });
     }
 
-    // Tambahan dialog konfirmasi untuk mencegah salah klik
     const result = await Swal.fire({
       title: 'Konfirmasi Pesanan',
       text: `Proses pesanan untuk ${o.satdik_id} kelas ${o.class_name || 'Total'}?`,
@@ -152,7 +151,7 @@ export default function PantryRekap() {
         icon: 'warning',
         title: 'Akses Terkunci',
         text: 'Kunci form pesanan pekanan terlebih dahulu di Dashboard Dapur Utama!',
-        confirmButtonColor: '#f97316' // Warna orange
+        confirmButtonColor: '#f97316' 
       });
     }
 
@@ -162,18 +161,17 @@ export default function PantryRekap() {
         icon: 'info',
         title: 'Sudah Selesai',
         text: 'Semua pesanan sesuai filter Anda sudah dikonfirmasi!',
-        confirmButtonColor: '#3b82f6' // Warna biru
+        confirmButtonColor: '#3b82f6' 
       });
     }
 
-    // Mengganti window.confirm dengan Dialog Konfirmasi SweetAlert2
     const result = await Swal.fire({
       title: 'Konfirmasi Massal',
       text: `Anda akan mengonfirmasi ${pendingOrders.length} pesanan sekaligus. Porsi masak akan dihitung secara otomatis. Lanjutkan?`,
       icon: 'question',
       showCancelButton: true,
-      confirmButtonColor: '#10b981', // Warna emerald-500
-      cancelButtonColor: '#f43f5e', // Warna rose-500
+      confirmButtonColor: '#10b981', 
+      cancelButtonColor: '#f43f5e', 
       confirmButtonText: 'Ya, Proses Sekarang!',
       cancelButtonText: 'Batal'
     });
@@ -193,7 +191,6 @@ export default function PantryRekap() {
 
       if (error) throw error;
       
-      // Mengganti alert sukses dengan Toast Otomatis Hilang (Masa pakai: 2 detik)
       Swal.fire({
         icon: 'success',
         title: 'Berhasil!',
@@ -258,6 +255,64 @@ export default function PantryRekap() {
       setSubmittingEdit(false);
     }
   };
+
+  // --- FUNGSI BARU: MEMBUKA KUNCI PESANAN (MINTA REVISI WAKASIS) ---
+  const handleUnlockOrder = async (o) => {
+    const result = await Swal.fire({
+      title: 'Buka Kunci Pesanan?',
+      text: `Pesanan kelas ${o.class_name || 'ini'} akan dikembalikan ke status "Menunggu" agar Wakasis bisa mengeditnya. Gembok form global juga akan otomatis dibuka.`,
+      icon: 'warning',
+      showCancelButton: true,
+      confirmButtonColor: '#f59e0b', // amber-500
+      cancelButtonColor: '#94a3b8',
+      confirmButtonText: '🔓 Ya, Buka Akses',
+      cancelButtonText: 'Batal'
+    });
+
+    if (!result.isConfirmed) return;
+
+    setLoading(true);
+    try {
+      // 1. Ubah status pesanan kembali menjadi 'Menunggu' & hapus porsi masak yang sudah di-generate
+      const { error: orderError } = await supabase
+        .from('orders')
+        .update({ status: 'Menunggu', porsi_masak: null })
+        .eq('id', o.id);
+      
+      if (orderError) throw orderError;
+
+      // 2. Buka gembok global (is_weekly_locked = false) agar form Wakasis terbuka
+      if (isWeeklyLocked) {
+        const { error: lockError } = await supabase
+          .from('order_locks')
+          .update({ is_weekly_locked: false })
+          .not('id', 'is', null);
+        
+        if (lockError) throw lockError;
+        setIsWeeklyLocked(false);
+      }
+
+      Swal.fire({
+        icon: 'success',
+        title: 'Akses Dibuka!',
+        text: 'Pesanan telah dikembalikan dan form Wakasis kembali aktif.',
+        timer: 2000,
+        showConfirmButton: false
+      });
+      
+      fetchData();
+    } catch (error) {
+      Swal.fire({
+        icon: 'error',
+        title: 'Gagal',
+        text: "Terjadi kesalahan saat membuka kunci: " + error.message,
+        confirmButtonColor: '#f43f5e'
+      });
+    } finally {
+      setLoading(false);
+    }
+  };
+  // ------------------------------------------------------------------
 
   const filteredOrders = orders.filter(o => {
     const matchDate = filterDate ? o.order_date === filterDate : true;
@@ -337,7 +392,6 @@ export default function PantryRekap() {
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8">
-            {/* INI KOTAK BARU YANG SUDAH DI-UPDATE UNTUK DETAIL SATDIK */}
             <div className="bg-indigo-50 p-6 rounded-2xl border border-indigo-100 relative overflow-hidden flex flex-col">
               <p className="text-xs font-extrabold text-indigo-400 uppercase tracking-widest mb-3">Porsi Masak Siswa (Detail Satdik)</p>
               
@@ -537,7 +591,20 @@ export default function PantryRekap() {
                               </button>
                             </div>
                           ) : (
-                            <span className="inline-flex items-center gap-1 px-3 py-1.5 bg-emerald-100 text-emerald-700 font-bold rounded-lg text-[10px] uppercase tracking-wider">✅ {o.status}</span>
+                            <div className="flex flex-col items-end gap-2">
+                              <span className="inline-flex items-center gap-1 px-3 py-1.5 bg-emerald-100 text-emerald-700 font-bold rounded-lg text-[10px] uppercase tracking-wider shadow-sm border border-emerald-200">
+                                ✅ {o.status}
+                              </span>
+                              
+                              {/* TOMBOL BARU: BUKA KUNCI REVISI */}
+                              <button 
+                                onClick={() => handleUnlockOrder(o)}
+                                className="px-3 py-1.5 bg-rose-50 hover:bg-rose-500 border border-rose-200 text-rose-600 hover:text-white font-bold text-[10px] uppercase tracking-wider rounded-lg transition-all shadow-sm flex items-center gap-1"
+                                title="Buka kembali akses edit untuk Wakasis"
+                              >
+                                🔓 Buka Akses
+                              </button>
+                            </div>
                           )}
                         </td>
                       </tr>
