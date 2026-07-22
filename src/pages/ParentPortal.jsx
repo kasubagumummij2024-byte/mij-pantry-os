@@ -143,33 +143,51 @@ export default function ParentPortal() {
     setSubmitting(true);
 
     try {
-      // 1. CEK GANDA KE DATABASE (Anti Double-Submit karena sinyal jelek)
-      const { data: existingReg, error: checkError } = await supabase
+      // 1. CEK RIWAYAT FORM (Gunakan .limit(1) agar aman dari multiple rows jika sempat dobel)
+      const { data: existingReg, error: regError } = await supabase
         .from('catering_registrations')
         .select('is_catering_active')
         .eq('student_id', parseInt(selectedStudentId))
         .eq('academic_year', activeYear)
-        .maybeSingle();
+        .limit(1);
 
-      if (checkError) throw checkError;
+      if (regError) throw regError;
 
-      // 2. JIKA ANAK SUDAH TERDAFTAR, CEGAT & MUNCULKAN POPUP
-      if (existingReg) {
-        const statusText = existingReg.is_catering_active ? "IKUT KATERING" : "TIDAK IKUT KATERING";
+      // 2. CEK STATUS MASTER DATA SISWA (Untuk anak wajib KB/RA/MI yang otomatis ikut)
+      const { data: masterData, error: masterError } = await supabase
+        .from('students')
+        .select('is_catering_active')
+        .eq('id', parseInt(selectedStudentId))
+        .single();
+
+      if (masterError) throw masterError;
+
+      const hasForm = existingReg && existingReg.length > 0;
+      const isMasterActive = masterData && masterData.is_catering_active === true;
+
+      // 3. LOGIKA PENCEGATAN SUPER KETAT
+      // Jika sudah ada riwayat form, ATAU status bawaannya sudah ikut katering -> TOLAK!
+      if (hasForm || isMasterActive) {
+        let statusText = "IKUT KATERING";
         
+        // Cek jika ada riwayat form dan isinya adalah "Tidak Ikut"
+        if (hasForm && existingReg[0].is_catering_active === false) {
+          statusText = "TIDAK IKUT KATERING";
+        }
+
         alert(`PEMBERITAHUAN:\n\nSistem mendeteksi bahwa Ananda sudah terdaftar dengan status: ${statusText}.\n\nStatus kepesertaan katering bersifat wajib dan mengikat selama 1 tahun ajaran. Jika Anda ingin melakukan perubahan, silakan hubungi Wali Kelas atau Admin Sekolah.`);
         
-        // Reset form & Refresh data agar nama anak hilang dari dropdown
+        // Reset form & Refresh data agar nama anak langsung hilang dari dropdown
         setSelectedSatdik('');
         setSelectedClass('');
         setSelectedStudentId('');
         setCateringChoice('');
         fetchParentData(user.email); 
         setSubmitting(false);
-        return; // Hentikan eksekusi di sini
+        return; 
       }
 
-      // 3. JIKA BELUM TERDAFTAR, LANJUT MINTA KONFIRMASI ORANG TUA
+      // 4. JIKA BELUM TERDAFTAR SAMA SEKALI, LANJUT MINTA KONFIRMASI ORANG TUA
       const isConfirm = window.confirm(
         `⚠️ PERHATIAN!\n\nPilihan ini bersifat MENGIKAT untuk Tahun Ajaran ${activeYear}.\nAnda tidak dapat mengubah pilihan ini secara mandiri setelah menekan OK.\n\nApakah Anda yakin ingin menyimpan pendaftaran ini?`
       );
@@ -181,7 +199,7 @@ export default function ParentPortal() {
 
       const isCateringActive = cateringChoice === 'yes';
       
-      // INSERT KE TABEL
+      // 5. INSERT KE TABEL
       const { error } = await supabase
         .from('catering_registrations')
         .insert([{ 
@@ -203,21 +221,20 @@ export default function ParentPortal() {
       
       fetchParentData(user.email);
     } catch (error) {
-      
-      // TANGKAP ERROR SPESIFIK
+      // TANGKAP ERROR INTERNET PUTUS ATAU TRIGGER DATABASE
       if (error.message === 'Failed to fetch') {
         alert("Gagal terhubung ke server. Pastikan koneksi internet Anda stabil, lalu muat ulang (refresh) halaman ini untuk melihat apakah data sudah masuk.");
-        fetchParentData(user.email); // Paksa refresh data meski error
+        fetchParentData(user.email); 
       } else if (error.message.includes('Wajib/Mengikat')) {
         alert(`⛔ PENDAFTARAN DITOLAK\n\n${error.message}`);
       } else {
         alert("Gagal menyimpan data: " + error.message);
       }
-      
     } finally {
       setSubmitting(false);
     }
   };
+  
   if (loading) return <div className="min-h-screen flex items-center justify-center bg-slate-50 font-bold text-slate-500">Memuat Portal...</div>;
 
   // ==========================================
