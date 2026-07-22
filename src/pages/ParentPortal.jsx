@@ -140,16 +140,48 @@ export default function ParentPortal() {
     if (!cateringChoice) return alert("Pilih apakah Ananda ikut katering atau tidak!");
 
     const activeYear = getActiveAcademicYear();
-    const isConfirm = window.confirm(
-      `⚠️ PERHATIAN!\n\nPilihan ini bersifat MENGIKAT untuk Tahun Ajaran ${activeYear}.\nAnda tidak dapat mengubah pilihan ini secara mandiri setelah menekan OK.\n\nApakah Anda yakin ingin menyimpan pendaftaran ini?`
-    );
-    if (!isConfirm) return;
-
     setSubmitting(true);
+
     try {
+      // 1. CEK GANDA KE DATABASE (Anti Double-Submit karena sinyal jelek)
+      const { data: existingReg, error: checkError } = await supabase
+        .from('catering_registrations')
+        .select('is_catering_active')
+        .eq('student_id', parseInt(selectedStudentId))
+        .eq('academic_year', activeYear)
+        .maybeSingle();
+
+      if (checkError) throw checkError;
+
+      // 2. JIKA ANAK SUDAH TERDAFTAR, CEGAT & MUNCULKAN POPUP
+      if (existingReg) {
+        const statusText = existingReg.is_catering_active ? "IKUT KATERING" : "TIDAK IKUT KATERING";
+        
+        alert(`PEMBERITAHUAN:\n\nSistem mendeteksi bahwa Ananda sudah terdaftar dengan status: ${statusText}.\n\nStatus kepesertaan katering bersifat wajib dan mengikat selama 1 tahun ajaran. Jika Anda ingin melakukan perubahan, silakan hubungi Wali Kelas atau Admin Sekolah.`);
+        
+        // Reset form & Refresh data agar nama anak hilang dari dropdown
+        setSelectedSatdik('');
+        setSelectedClass('');
+        setSelectedStudentId('');
+        setCateringChoice('');
+        fetchParentData(user.email); 
+        setSubmitting(false);
+        return; // Hentikan eksekusi di sini
+      }
+
+      // 3. JIKA BELUM TERDAFTAR, LANJUT MINTA KONFIRMASI ORANG TUA
+      const isConfirm = window.confirm(
+        `⚠️ PERHATIAN!\n\nPilihan ini bersifat MENGIKAT untuk Tahun Ajaran ${activeYear}.\nAnda tidak dapat mengubah pilihan ini secara mandiri setelah menekan OK.\n\nApakah Anda yakin ingin menyimpan pendaftaran ini?`
+      );
+      
+      if (!isConfirm) {
+        setSubmitting(false);
+        return;
+      }
+
       const isCateringActive = cateringChoice === 'yes';
       
-      // INSERT KE TABEL BARU: catering_registrations
+      // INSERT KE TABEL
       const { error } = await supabase
         .from('catering_registrations')
         .insert([{ 
@@ -160,7 +192,7 @@ export default function ParentPortal() {
           is_catering_active: isCateringActive
         }]);
 
-      if (error) throw error; // Lempar error ke blok catch di bawah
+      if (error) throw error; 
 
       alert(`✅ Pendaftaran Tahun Ajaran ${activeYear} Berhasil Disimpan!`);
       
@@ -172,8 +204,11 @@ export default function ParentPortal() {
       fetchParentData(user.email);
     } catch (error) {
       
-      // REVISI: Tangkap pesan spesifik dari Trigger Database
-      if (error.message.includes('Wajib/Mengikat')) {
+      // TANGKAP ERROR SPESIFIK
+      if (error.message === 'Failed to fetch') {
+        alert("Gagal terhubung ke server. Pastikan koneksi internet Anda stabil, lalu muat ulang (refresh) halaman ini untuk melihat apakah data sudah masuk.");
+        fetchParentData(user.email); // Paksa refresh data meski error
+      } else if (error.message.includes('Wajib/Mengikat')) {
         alert(`⛔ PENDAFTARAN DITOLAK\n\n${error.message}`);
       } else {
         alert("Gagal menyimpan data: " + error.message);
@@ -183,7 +218,6 @@ export default function ParentPortal() {
       setSubmitting(false);
     }
   };
-
   if (loading) return <div className="min-h-screen flex items-center justify-center bg-slate-50 font-bold text-slate-500">Memuat Portal...</div>;
 
   // ==========================================
