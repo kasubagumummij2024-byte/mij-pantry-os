@@ -243,7 +243,7 @@ export default function WakasisDashboard() {
           <div className="flex items-center gap-4">
             <div className="w-14 h-14 rounded-2xl bg-indigo-50 text-indigo-600 flex items-center justify-center text-2xl shadow-inner">🎓</div>
             <div>
-              <h4 className="text-[10px] font-extrabold text-slate-400 uppercase tracking-widest mb-1">Peserta Katering Unit</h4>
+              <h4 className="text-[10px] font-extrabold text-slate-400 uppercase tracking-widest mb-1">JUMLAH SISWA AKTIF</h4>
               <span className="text-3xl font-black text-slate-800 tracking-tight">{totalStudents} <span className="text-sm font-bold text-slate-400 ml-1">Siswa</span></span>
             </div>
           </div>
