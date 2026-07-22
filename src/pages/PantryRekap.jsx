@@ -68,8 +68,13 @@ export default function PantryRekap() {
       return o.porsi_masak; 
     }
     const isKBorRA = o.satdik_id === 'Kelompok Bermain' || o.satdik_id === 'Raudhatul Athfal';
-    const isPrasmanan = o.serve_type?.toLowerCase() === 'prasmanan';
-    if (isKBorRA && isPrasmanan) {
+    const serveType = (o.serve_type || '').toLowerCase();
+    
+    // Efisiensi persentase HANYA berlaku jika KB/RA berjenis Prasmanan (Bukan Box/Kotak)
+    const isPrasmanan = serveType.includes('prasmanan');
+    const isBoxOrKotak = serveType.includes('box') || serveType.includes('kotak');
+
+    if (isKBorRA && isPrasmanan && !isBoxOrKotak) {
       return Math.ceil((o.total_netto || 0) * (kbRaPct / 100));
     }
     return o.total_netto || 0;
