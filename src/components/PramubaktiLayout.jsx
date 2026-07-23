@@ -3,6 +3,7 @@ import { supabase } from '../lib/supabase';
 import { useProfile } from '../hooks/useProfile';
 import { useState } from 'react'; // Pastikan useState diimpor
 import UbahPasswordModal from './UbahPasswordModal'; // Sesuaikan path jika perlu
+import RoleSwitcher from './RoleSwitcher'; // sesuaikan path foldernya
 
 export default function PramubaktiLayout({ children, title }) {
   const navigate = useNavigate();
@@ -31,6 +32,7 @@ export default function PramubaktiLayout({ children, title }) {
         <div className="flex items-center gap-2 md:gap-4 shrink-0">
           <div className="group flex items-center gap-3 md:px-2 md:py-1.5 bg-transparent md:bg-slate-50 md:rounded-full md:border md:border-slate-100 md:hover:bg-white md:hover:shadow-md transition-all duration-300 cursor-pointer">
             <div className="text-right hidden sm:block pl-2 md:pl-3">
+              <RoleSwitcher /> {/* <--- TOMBOL SWITCHER MUNCUL DI SINI */}
               <p className="text-xs md:text-sm font-bold text-slate-800 group-hover:text-cyan-600 transition-colors">
                 {userProfile.full_name || 'Memuat...'}
               </p>

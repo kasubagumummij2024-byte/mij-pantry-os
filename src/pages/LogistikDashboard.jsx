@@ -40,10 +40,33 @@ export default function LogistikDashboard() {
       let updatePayload = {};
 
       if (actionModal.type === 'purchase') {
+        const newTotalReceived = (item.total_received || item.stock) + qty;
+        const newStock = item.stock + qty;
         updatePayload = {
-          total_received: (item.total_received || item.stock) + qty,
-          stock: item.stock + qty
+          total_received: newTotalReceived,
+          stock: newStock
         };
+
+        // AMBIL NAMA USER YANG SEDANG LOGIN UNTUK DITULIS DI TRANSAKSI MASUK
+        const { data: { user } } = await supabase.auth.getUser();
+        let actorName = 'Admin Logistik';
+        if (user) {
+          const { data: profile } = await supabase.from('profiles').select('full_name').eq('id', user.id).single();
+          if (profile?.full_name) actorName = profile.full_name;
+        }
+
+        // CATAT KE TABEL KITCHEN_TRANSACTIONS SEBAGAI PEMASOKAN (MASUK)
+        await supabase.from('kitchen_transactions').insert([{
+          item_id: item.id,
+          item_name: item.name,
+          action: 'Pasok',
+          type: 'IN',
+          qty: qty,
+          actor_name: actorName,
+          notes: `Penambahan stok / pengadaan baru`,
+          status: 'Selesai'
+        }]);
+
       } else {
         if (qty > (item.total_received || item.stock)) {
           if (!window.confirm("Peringatan! Jumlah stok terakhir yang Anda masukkan melebihi total riwayat pengadaan. Tetap lanjutkan?")) {

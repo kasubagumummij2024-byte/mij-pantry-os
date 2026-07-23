@@ -3,6 +3,7 @@ import { supabase } from '../lib/supabase';
 import { useProfile } from '../hooks/useProfile';
 import { useState } from 'react'; // Pastikan useState diimpor
 import UbahPasswordModal from './UbahPasswordModal'; // Sesuaikan path jika perlu
+import RoleSwitcher from './RoleSwitcher'; // sesuaikan path foldernya
 
 export default function LogistikLayout({ children, title }) {
   const navigate = useNavigate();
@@ -74,6 +75,7 @@ export default function LogistikLayout({ children, title }) {
           
           <div className="flex items-center gap-3 px-4 py-2 bg-white rounded-2xl border border-slate-100 shadow-sm">
             <div className="text-right hidden md:block">
+              <RoleSwitcher /> {/* <--- TOMBOL SWITCHER MUNCUL DI SINI */}
               <p className="text-sm font-bold text-slate-800">{userProfile.full_name || 'Memuat...'}</p>
               <p className="text-[10px] font-black text-indigo-600 uppercase tracking-widest mt-0.5">
                 {userProfile.role} {userProfile.satdik_id ? `• ${userProfile.satdik_id}` : ''}

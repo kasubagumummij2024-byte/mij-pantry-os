@@ -1,8 +1,9 @@
-import { Navigate } from 'react-router-dom';
+import { Navigate, useLocation } from 'react-router-dom';
 import { useProfile } from '../hooks/useProfile';
 
 export default function ProtectedRoute({ children, allowedRoles }) {
   const { profile, loading, isAuthenticated } = useProfile();
+  const location = useLocation();
 
   // Tampilan saat Satpam sedang mengecek KTP
   if (loading) {
@@ -21,9 +22,16 @@ export default function ProtectedRoute({ children, allowedRoles }) {
     return <Navigate to="/" replace />;
   }
 
+  // --- Pengecualian Khusus (Role Switcher Portal Pramubakti) ---
+  // Semua user yang sudah login diizinkan mengakses /pramubakti agar bisa mencatat pemakaian logistik
+  if (location.pathname.startsWith('/pramubakti')) {
+    return children;
+  }
+  // -------------------------------------------------------------
+
   // Jika user SUDAH login, tapi ROLE-nya TIDAK ADA di daftar izin -> Cegat & Lempar!
   if (allowedRoles && !allowedRoles.includes(profile.role)) {
-    // Arahkan kembali ke habitat aslinya berdasarkan 5 role aplikasi
+    // Arahkan kembali ke habitat aslinya berdasarkan role utama di database
     if (profile.role === 'admin') return <Navigate to="/admin" replace />;
     if (profile.role === 'pantry') return <Navigate to="/pantry/rekap" replace />;
     if (profile.role === 'logistik') return <Navigate to="/logistik" replace />;
