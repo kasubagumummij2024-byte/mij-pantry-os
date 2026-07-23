@@ -396,11 +396,12 @@ export default function PantryRekap() {
             </div>
           </div>
 
+          {/* --- REVISI KARTU INFO & GRAND TOTAL (ANTI DOUBLE-COUNT) --- */}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8">
             <div className="bg-indigo-50 p-6 rounded-2xl border border-indigo-100 relative overflow-hidden flex flex-col">
-              <p className="text-xs font-extrabold text-indigo-400 uppercase tracking-widest mb-3">Porsi Masak Siswa (Detail Satdik)</p>
+              <p className="text-xs font-extrabold text-indigo-400 uppercase tracking-widest mb-3">Porsi Masak (Siswa & Staf)</p>
               
-              <div className="space-y-3 flex-1">
+              <div className="space-y-3 flex-1 max-h-60 overflow-y-auto pr-2">
                 {Object.keys(satdikBreakdown).length === 0 ? (
                   <p className="text-sm font-bold text-indigo-300 italic">Belum ada pesanan hari ini.</p>
                 ) : (
@@ -416,27 +417,36 @@ export default function PantryRekap() {
                 )}
               </div>
 
-              <div className="mt-4 pt-3 border-t border-indigo-200/50 flex justify-between items-end">
-                <p className="text-xs font-black text-indigo-600">Total Porsi Siswa</p>
+              <div className="mt-4 pt-3 border-t border-indigo-200/50 flex justify-between items-end shrink-0">
+                <p className="text-xs font-black text-indigo-600">Total Porsi Sistem</p>
                 <p className="text-3xl font-black text-indigo-700">{wakasisTodayMasak}</p>
               </div>
             </div>
             
-            <div className="bg-emerald-50 p-6 rounded-2xl border border-emerald-100">
-              <p className="text-xs font-extrabold text-emerald-500 uppercase tracking-widest mb-1">Staf (Kepegawaian)</p>
-              <p className="text-4xl font-black text-emerald-700">{extraData.pegawai_hadir} <span className="text-sm">Porsi</span></p>
+            <div className="bg-emerald-50 p-6 rounded-2xl border border-emerald-100 flex flex-col justify-between">
+              <div>
+                <p className="text-xs font-extrabold text-emerald-500 uppercase tracking-widest mb-1">Info Kehadiran Staf</p>
+                <p className="text-3xl font-black text-emerald-700">{extraData.pegawai_hadir} <span className="text-sm font-bold opacity-70">Hadir</span></p>
+              </div>
+              <div className="mt-4 pt-3 border-t border-emerald-200/50 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2">
+                 <span className="text-[10px] font-bold text-emerald-600 uppercase">Porsi Terselamatkan:</span>
+                 <span className="text-xs font-black text-rose-500 bg-rose-100 px-2 py-1 rounded-lg shadow-sm border border-rose-200">📦 {extraData.pegawai_izin} Porsi Izin</span>
+              </div>
             </div>
-            <div className="bg-amber-50 p-6 rounded-2xl border border-amber-100">
-              <p className="text-xs font-extrabold text-amber-500 uppercase tracking-widest mb-1">Tamu & Pekerja</p>
-              <p className="text-4xl font-black text-amber-700">{extraData.tamu + extraData.pekerja_lepas} <span className="text-sm">Porsi</span></p>
+
+            <div className="bg-amber-50 p-6 rounded-2xl border border-amber-100 flex flex-col justify-between">
+              <div>
+                <p className="text-xs font-extrabold text-amber-500 uppercase tracking-widest mb-1">Tamu & Pekerja (Ekstra)</p>
+                <p className="text-4xl font-black text-amber-700">{extraData.tamu + extraData.pekerja_lepas} <span className="text-sm">Porsi</span></p>
+              </div>
             </div>
           </div>
 
-          <div className="bg-slate-800 p-6 rounded-2xl flex justify-between items-center shadow-lg">
+          <div className="bg-slate-800 p-6 rounded-2xl flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 shadow-lg">
             <span className="text-slate-300 font-bold uppercase tracking-widest text-sm">Grand Total Masak Hari Ini:</span>
-            <span className="text-4xl font-black text-white">
-              {wakasisTodayMasak + extraData.pegawai_hadir + extraData.tamu + extraData.pekerja_lepas} 
-              <span className="text-lg text-slate-400 ml-2">Porsi Bersih</span>
+            <span className="text-4xl font-black text-white text-right">
+              {wakasisTodayMasak + extraData.tamu + extraData.pekerja_lepas} 
+              <span className="text-lg text-slate-400 ml-2 block sm:inline">Porsi Bersih</span>
             </span>
           </div>
 

@@ -27,8 +27,9 @@ export default function PramubaktiDashboard() {
   const fetchUser = async () => {
     const { data: { user } } = await supabase.auth.getUser();
     if (user) {
-      const { data: profile } = await supabase.from('profiles').select('nama').eq('id', user.id).single();
-      if (profile?.nama) setPramubaktiName(profile.nama);
+      // REVISI: Mengubah 'nama' menjadi 'full_name' agar sesuai dengan kolom di tabel profiles
+      const { data: profile } = await supabase.from('profiles').select('full_name').eq('id', user.id).single();
+      if (profile?.full_name) setPramubaktiName(profile.full_name);
     }
   };
 
@@ -59,6 +60,17 @@ export default function PramubaktiDashboard() {
     } catch (error) { console.error(error); }
   };
 
+  const getActorName = async () => {
+    try {
+      const { data: { user } } = await supabase.auth.getUser();
+      if (!user) return 'Pramubakti';
+      const { data: profile } = await supabase.from('profiles').select('full_name').eq('id', user.id).single();
+      return profile?.full_name || 'Pramubakti';
+    } catch (err) {
+      return 'Pramubakti';
+    }
+  };
+
   // --- FUNGSI AMBIL GALON ---
   const handleTakeGalon = async (e) => {
     e.preventDefault();
@@ -72,17 +84,16 @@ export default function PramubaktiDashboard() {
     setLoading(true);
     try {
       const newStock = currentStock - galonOutQty;
+      const realActorName = await getActorName(); // <--- AMBIL NAMA ASLI SAAT KLIK SUBMIT
 
-      // 1. Kurangi stok di inventory
       await supabase.from('kitchen_inventory').update({ stock: newStock }).eq('id', galonData.id);
 
-      // 2. Catat ke transaksi Dapur
       const { error } = await supabase.from('kitchen_transactions').insert([{
         item_id: galonData.id,
         item_name: galonData.name,
         action: 'Pakai',
         qty: galonOutQty,
-        actor_name: pramubaktiName,
+        actor_name: realActorName, // <--- MASUKKAN NAMA ASLI DI SINI
         notes: `Tujuan: ${galonLocation}`,
         status: 'Selesai'
       }]);
@@ -111,18 +122,17 @@ export default function PramubaktiDashboard() {
     setLoading(true);
     try {
       const newTotalQty = currentStock - kitchenOutQty;
+      const realActorName = await getActorName(); // <--- AMBIL NAMA ASLI SAAT KLIK SUBMIT
 
-      // 1. Kurangi stok di inventory
       const { error: invErr } = await supabase.from('kitchen_inventory').update({ stock: newTotalQty }).eq('id', selectedItemId);
       if (invErr) throw invErr;
 
-      // 2. Catat ke transaksi Dapur
       const { error: trxErr } = await supabase.from('kitchen_transactions').insert([{
         item_id: selectedItemId, 
         item_name: selectedItem.name,
         action: 'Pakai', 
         qty: kitchenOutQty, 
-        actor_name: pramubaktiName,
+        actor_name: realActorName, // <--- MASUKKAN NAMA ASLI DI SINI
         notes: `Tujuan: ${kitchenLocation}`,
         status: 'Selesai'
       }]);

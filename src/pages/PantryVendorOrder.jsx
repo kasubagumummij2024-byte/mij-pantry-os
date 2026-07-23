@@ -56,15 +56,19 @@ export default function PantryVendorOrder() {
 
       if (orders && mappings) {
         orders.forEach(order => {
-          // --- REVISI LOGIKA PENCARI MATCHING (SINKRON DENGAN DATABASE) ---
-          // 1. Cek apakah ada aturan khusus untuk kelas ini
-          let matchedRule = mappings.find(m => m.target_type === 'Kelas Spesifik' && m.target_value === order.class_name);
-          
-          // 2. Jika tidak ada aturan kelas khusus, gunakan aturan global (Unit Pendidikan)
-          if (!matchedRule) {
-            matchedRule = mappings.find(m => m.target_type === 'Unit Pendidikan' && m.target_value === order.satdik_id);
+          // --- REVISI LOGIKA PENCARI MATCHING (SINKRON DENGAN DATABASE & KEPEGAWAIAN) ---
+        let matchedRule = mappings.find(m => m.target_type === 'Kelas Spesifik' && m.target_value === order.class_name);
+        
+        if (!matchedRule) {
+          // Tangani khusus jika data order berasal dari Kepegawaian (dicocokkan dengan target 'Pusat' atau 'Grup Pegawai')
+          let searchSatdik = order.satdik_id;
+          if (searchSatdik === 'KEPEGAWAIAN') {
+            matchedRule = mappings.find(m => (m.target_type === 'Unit Pendidikan' || m.target_type === 'Grup Pegawai') && (m.target_value === 'Pusat' || m.target_value.toLowerCase().includes('pegawai')));
+          } else {
+            matchedRule = mappings.find(m => m.target_type === 'Unit Pendidikan' && m.target_value === searchSatdik);
           }
-          // ---------------------------------------------------------------
+        }
+        // -------------------------------------------------------------------------------
 
           if (matchedRule && matchedRule.vendor_id === selectedVendor) {
             

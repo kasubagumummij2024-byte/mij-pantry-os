@@ -9,13 +9,19 @@ export default function LaporanPemakaian() {
   const [endDate, setEndDate] = useState('');
 
   useEffect(() => {
-    // Set rentang 7 hari terakhir secara otomatis
+    const formatLocal = (d) => {
+      const yyyy = d.getFullYear();
+      const mm = String(d.getMonth() + 1).padStart(2, '0');
+      const dd = String(d.getDate()).padStart(2, '0');
+      return `${yyyy}-${mm}-${dd}`;
+    };
+
     const end = new Date();
     const start = new Date();
     start.setDate(end.getDate() - 7);
     
-    setEndDate(end.toISOString().split('T')[0]);
-    setStartDate(start.toISOString().split('T')[0]);
+    setEndDate(formatLocal(end));
+    setStartDate(formatLocal(start));
   }, []);
 
   useEffect(() => {
@@ -26,10 +32,10 @@ export default function LaporanPemakaian() {
     setLoading(true);
     try {
       const { data, error } = await supabase
-        .from('kitchen_usage_logs')
+        .from('kitchen_transactions')
         .select('*, kitchen_inventory(name)')
-        .gte('created_at', `${startDate}T00:00:00.000Z`)
-        .lte('created_at', `${endDate}T23:59:59.999Z`)
+        .gte('created_at', `${startDate}T00:00:00`) 
+        .lte('created_at', `${endDate}T23:59:59`)
         .order('created_at', { ascending: false });
 
       if (error) throw error;
@@ -47,16 +53,17 @@ export default function LaporanPemakaian() {
   };
 
   const handleDownload = () => {
-    if (logs.length === 0) return alert("Data kosong!");
+    if (logs.length === 0) return alert("Data kosong! Tidak ada yang bisa di-download.");
     
     const dataExcel = logs.map((log, i) => ({
       "No": i + 1,
       "Waktu Keluar": formatWaktu(log.created_at),
-      "Nama Pramubakti": log.user_name,
-      "Layanan": log.usage_type,
-      "Nama Item": log.kitchen_inventory?.name || 'Item Dihapus',
-      "Jumlah Keluar": log.quantity,
-      "Tujuan / Keperluan": log.purpose
+      // MAPPING BARU UNTUK EXPORT EXCEL
+      "Nama Pramubakti": log.actor_name || '-',
+      "Layanan": log.action || log.type || '-',
+      "Nama Item": log.kitchen_inventory?.name || log.item_name || 'Item Terhapus',
+      "Jumlah Keluar": log.qty || 0,
+      "Tujuan / Keperluan": log.notes || '-'
     }));
 
     const ws = XLSX.utils.json_to_sheet(dataExcel);
@@ -100,18 +107,22 @@ export default function LaporanPemakaian() {
             {loading ? (
               <tr><td colSpan="5" className="text-center p-8 text-slate-400 font-medium text-sm">Menarik rekaman CCTV...</td></tr>
             ) : logs.length === 0 ? (
-              <tr><td colSpan="5" className="text-center p-8 text-slate-400 font-medium text-sm">Aman. Tidak ada barang keluar pada tanggal ini.</td></tr>
+              <tr><td colSpan="5" className="text-center p-8 text-slate-400 font-medium text-sm">Aman. Tidak ada barang keluar pada rentang tanggal ini.</td></tr>
             ) : (
               logs.map(log => (
                 <tr key={log.id} className="hover:bg-slate-50/50 transition-colors border-b border-slate-50 group">
                   <td className="p-4 text-xs font-bold text-slate-500">{formatWaktu(log.created_at)}</td>
-                  <td className="p-4 text-sm font-black text-slate-800">{log.user_name}</td>
+                  
+                  {/* MAPPING BARU UNTUK UI TABEL */}
+                  <td className="p-4 text-sm font-black text-slate-800">{log.actor_name || '-'}</td>
                   <td className="p-4">
-                    <p className="font-bold text-indigo-700 text-sm">{log.kitchen_inventory?.name || 'Tanpa Nama'}</p>
-                    <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mt-0.5">{log.usage_type}</p>
+                    <p className="font-bold text-indigo-700 text-sm">{log.kitchen_inventory?.name || log.item_name || 'Item Terhapus'}</p>
+                    <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mt-0.5">{log.action || log.type || '-'}</p>
                   </td>
-                  <td className="p-4 text-center text-lg font-black text-rose-600">-{log.quantity}</td>
-                  <td className="p-4 text-sm font-medium text-slate-600">{log.purpose}</td>
+                  <td className="p-4 text-center text-lg font-black text-rose-600">
+                    {log.type === 'OUT' || !log.type ? '-' : '+'}{log.qty || 0}
+                  </td>
+                  <td className="p-4 text-sm font-medium text-slate-600">{log.notes || '-'}</td>
                 </tr>
               ))
             )}
