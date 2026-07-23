@@ -22,12 +22,17 @@ export default function ProtectedRoute({ children, allowedRoles }) {
     return <Navigate to="/" replace />;
   }
 
-  // --- Pengecualian Khusus (Role Switcher Portal Pramubakti) ---
-  // Semua user yang sudah login diizinkan mengakses /pramubakti agar bisa mencatat pemakaian logistik
+  // --- Pengecualian Khusus (Role Switcher Akses Tambahan) ---
+  // 1. Semua user bisa akses /pramubakti
   if (location.pathname.startsWith('/pramubakti')) {
     return children;
   }
-  // -------------------------------------------------------------
+  
+  // 2. User ber-role 'logistik' diizinkan mengakses area /pantry
+  if (profile.role === 'logistik' && location.pathname.startsWith('/pantry')) {
+    return children;
+  }
+  // ---------------------------------------------------------
 
   // Jika user SUDAH login, tapi ROLE-nya TIDAK ADA di daftar izin -> Cegat & Lempar!
   if (allowedRoles && !allowedRoles.includes(profile.role)) {
