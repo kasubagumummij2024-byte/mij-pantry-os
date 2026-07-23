@@ -29,7 +29,7 @@ export default function RoleSwitcher() {
 
   // Daftar seluruh portal beserta izin role yang bisa mengaksesnya
   const allPortals = [
-    { name: 'Dapur Utama (Pantry)', path: '/pantry', icon: '🍳', roles: ['admin', 'pantry'] },
+    { name: 'Dapur Utama (Pantry)', path: '/pantry', icon: '🍳', roles: ['admin', 'pantry', 'logistik'] }, // <--- TAMBAHKAN 'logistik' DI SINI
     { name: 'Logistik Aset', path: '/logistik', icon: '📦', roles: ['admin', 'logistik'] },
     { name: 'Kepegawaian', path: '/kepegawaian', icon: '👔', roles: ['admin', 'kepegawaian'] },
     { name: 'Portal Satdik', path: '/wakasis', icon: '🏫', roles: ['admin', 'satdik'] },
