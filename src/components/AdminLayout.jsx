@@ -70,6 +70,14 @@ export default function AdminLayout({ children, title }) {
             <Link to="/admin/mapping" className={getMenuClass('/admin/mapping')}>
               <span className="text-lg">🔗</span> Routing (Mapping)
             </Link>
+            {/* Gunakan tag <Link> atau <NavLink> dari react-router-dom sesuai standar kode sidebar kawan */}
+            <Link 
+              to="/admin/billing" 
+              className="flex items-center gap-3 px-4 py-3 rounded-xl text-slate-400 hover:bg-slate-800 hover:text-white transition-all font-bold text-sm"
+            >
+              <span className="text-xl">🧾</span>
+              Tagihan & BAST
+            </Link>
 
             <div className="pt-6 pb-2 px-4">
               <p className="text-[10px] font-extrabold tracking-widest text-slate-400 uppercase">Operasional Ekstra</p>

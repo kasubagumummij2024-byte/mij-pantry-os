@@ -33,7 +33,8 @@ export default function RoleSwitcher() {
     { name: 'Logistik Aset', path: '/logistik', icon: '📦', roles: ['admin', 'logistik'] },
     { name: 'Kepegawaian', path: '/kepegawaian', icon: '👔', roles: ['admin', 'kepegawaian'] },
     { name: 'Portal Satdik', path: '/wakasis', icon: '🏫', roles: ['admin', 'satdik'] },
-    { name: 'Pramubakti (Catat Logistik)', path: '/pramubakti', icon: '🏃', roles: ['all'] }, // <--- 'all' artinya BISA DIAKSES SEMUA ROLE
+    { name: 'Pramubakti (Catat Logistik)', path: '/pramubakti', icon: '🏃', roles: ['all'] }, // <--- 'all' artinya BISA DIAKSES SEMUA 
+    { name: 'Billing', path: '/admin/billing', icon: '💰', roles: ['admin'] }
   ];
 
   // Filter portal: Admin bisa melihat semua, user biasa melihat portal miliknya + Pramubakti

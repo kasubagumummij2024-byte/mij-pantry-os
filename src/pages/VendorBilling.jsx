@@ -1,0 +1,398 @@
+import { useState, useEffect } from 'react';
+import { supabase } from '../lib/supabase';
+import AdminLayout from '../components/AdminLayout';
+
+export default function VendorBilling() {
+  const [vendors, setVendors] = useState([]);
+  const [selectedVendor, setSelectedVendor] = useState('');
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
+  
+  const [loading, setLoading] = useState(false);
+  const [billingData, setBillingData] = useState(null);
+  const [penaltyAmount, setPenaltyAmount] = useState(0);
+  const [invoiceStatus, setInvoiceStatus] = useState('');
+
+  useEffect(() => {
+    fetchVendors();
+  }, []);
+
+  const fetchVendors = async () => {
+    const { data } = await supabase.from('vendors').select('*');
+    if (data) setVendors(data);
+  };
+
+  const formatRupiah = (angka) => {
+    return new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', minimumFractionDigits: 0 }).format(angka || 0);
+  };
+
+  const formatTanggalIndo = (tgl) => {
+    if (!tgl) return '';
+    return new Date(tgl + 'T00:00:00').toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' });
+  };
+
+  const handleCalculateBilling = async () => {
+    if (!selectedVendor || !startDate || !endDate) return alert("Lengkapi Vendor dan Rentang Tanggal!");
+    if (new Date(startDate) > new Date(endDate)) return alert("Tanggal Akhir harus lebih besar dari Tanggal Mulai!");
+
+    setLoading(true);
+    try {
+      const vendorData = vendors.find(v => v.id === selectedVendor);
+      
+      const { data: orders, error } = await supabase
+        .from('vendor_orders')
+        .select('*')
+        .eq('vendor_id', selectedVendor)
+        .eq('qc_status', 'Selesai')
+        .gte('order_date', startDate)
+        .lte('order_date', endDate);
+
+      if (error) throw error;
+
+      if (!orders || orders.length === 0) {
+        alert("Tidak ada data penerimaan katering yang lolos QC pada rentang tanggal tersebut.");
+        setBillingData(null);
+        setLoading(false);
+        return;
+      }
+
+      let totalBox = 0;
+      let totalPrasmanan = 0;
+      let totalDefect = 0;
+      
+      let validPegawai = 0;
+      let validRendah = 0;
+      let validTinggi = 0;
+      let qcNotesList = [];
+
+      orders.forEach(o => {
+        const targetBox = o.box_qty || 0;
+        const actualBox = o.actual_box_qty || 0;
+        const targetPras = o.prasmanan_qty || 0;
+        const actualPras = o.actual_prasmanan_qty || 0;
+
+        // Hitung rasio terpisah antara Box dan Prasmanan agar adil
+        const boxRatio = targetBox > 0 ? (actualBox / targetBox) : 1;
+        const prasRatio = targetPras > 0 ? (actualPras / targetPras) : 1;
+
+        totalBox += actualBox;
+        totalPrasmanan += actualPras;
+        totalDefect += (o.defect_qty || 0);
+        
+        // Pendistribusian proporsional yang cerdas (Memisahkan Box vs Prasmanan)
+        // Asumsi: Kategori Pegawai dominan Box, Kelas Rendah/Tinggi menyesuaikan porsinya
+        const pegTarget = o.target_pegawai || 0;
+        const rendahTarget = o.target_rendah || 0;
+        const tinggiTarget = o.target_tinggi || 0;
+
+        // Jika target pegawai sama dengan jumlah box, gunakan rasio box
+        const pegValid = Math.round(pegTarget * boxRatio);
+        const sisaBoxActual = actualBox - pegValid;
+        const sisaBoxTarget = targetBox - pegTarget;
+        const subBoxRatio = sisaBoxTarget > 0 ? (Math.max(0, sisaBoxActual) / sisaBoxTarget) : boxRatio;
+
+        validPegawai += pegValid;
+        validRendah += Math.round(rendahTarget * (rendahTarget > 0 && rendahTarget <= targetBox ? subBoxRatio : prasRatio));
+        validTinggi += Math.round(tinggiTarget * prasRatio);
+
+        if (o.qc_notes && o.qc_notes.trim() !== '') {
+          qcNotesList.push(`Tgl ${formatTanggalIndo(o.order_date)}: ${o.qc_notes}`);
+        }
+      });
+
+      const pricePegawai = vendorData.price_pegawai || 0;
+      const priceRendah = vendorData.price_rendah || 0;
+      const priceTinggi = vendorData.price_tinggi || 0;
+
+      const subPegawai = validPegawai * pricePegawai;
+      const subRendah = validRendah * priceRendah;
+      const subTinggi = validTinggi * priceTinggi;
+      
+      const subtotal = subPegawai + subRendah + subTinggi;
+
+      setBillingData({
+        vendor: vendorData,
+        orders: orders,
+        totalBox, totalPrasmanan, totalDefect,
+        totalPegawai: validPegawai, 
+        totalRendah: validRendah, 
+        totalTinggi: validTinggi,
+        pricePegawai, priceRendah, priceTinggi,
+        subPegawai, subRendah, subTinggi,
+        subtotal,
+        qcNotesList
+      });
+      setPenaltyAmount(0);
+      setInvoiceStatus('Draft');
+
+    } catch (error) {
+      alert("Gagal menghitung tagihan: " + error.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleSaveInvoice = async () => {
+    if (!billingData) return;
+    setLoading(true);
+    
+    try {
+      const invoiceNumber = `INV/MIJ/${new Date().getFullYear()}/${new Date().getMonth()+1}/${Math.floor(Math.random() * 10000)}`;
+      const grandTotal = billingData.subtotal - penaltyAmount;
+
+      const { error } = await supabase.from('vendor_invoices').insert([{
+        vendor_id: billingData.vendor.id,
+        invoice_number: invoiceNumber,
+        start_date: startDate,
+        end_date: endDate,
+        total_box_qty: billingData.totalBox,
+        total_prasmanan_qty: billingData.totalPrasmanan,
+        total_defect_qty: billingData.totalDefect,
+        subtotal: billingData.subtotal,
+        penalty_amount: penaltyAmount,
+        grand_total: grandTotal,
+        status: 'Terkunci'
+      }]);
+
+      if (error) throw error;
+      
+      alert(`Tagihan Berhasil Disimpan! Nomor Tagihan: ${invoiceNumber}`);
+      setInvoiceStatus('Terkunci');
+    } catch (error) {
+      alert("Gagal menyimpan invoice: " + error.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handlePrint = () => {
+    const printContent = document.getElementById('printable-bast-area').innerHTML;
+    const printWindow = window.open('', '_blank', 'height=800,width=1000');
+    
+    printWindow.document.write('<html><head><title>Cetak BAST & Invoice Resmi</title>');
+    printWindow.document.write('<script src="https://cdn.tailwindcss.com"></script>');
+    printWindow.document.write('<style>body { background: white !important; color: black !important; padding: 40px; font-family: sans-serif; }</style>');
+    printWindow.document.write('</head><body>');
+    printWindow.document.write(printContent);
+    printWindow.document.write('</body></html>');
+    
+    printWindow.document.close();
+    printWindow.focus();
+    
+    setTimeout(() => {
+      printWindow.print();
+      printWindow.close();
+    }, 600);
+  };
+
+  const grandTotal = billingData ? billingData.subtotal - penaltyAmount : 0;
+
+  return (
+    <AdminLayout title="Rekonsiliasi & Tagihan Vendor">
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
+        
+        {/* KOLOM KIRI: FILTER */}
+        <div className="bg-white p-8 rounded-[2rem] shadow-sm border border-slate-100 flex flex-col h-fit">
+          <h3 className="text-xl font-bold text-slate-800 border-b border-slate-100 pb-4 mb-6">Tarik Data Tagihan</h3>
+          
+          <div className="space-y-5">
+            <div>
+              <label className="block text-[10px] font-extrabold text-slate-400 uppercase tracking-widest mb-2">Pilih Vendor Katering</label>
+              <select value={selectedVendor} onChange={(e) => setSelectedVendor(e.target.value)} className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl outline-none font-bold text-sm text-slate-700 focus:ring-2 focus:ring-blue-500">
+                <option value="">-- Vendor --</option>
+                {vendors.map(v => <option key={v.id} value={v.id}>{v.brand}</option>)}
+              </select>
+            </div>
+
+            <div className="grid grid-cols-2 gap-4">
+              <div>
+                <label className="block text-[10px] font-extrabold text-slate-400 uppercase tracking-widest mb-2">Mulai Tgl</label>
+                <input type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} className="w-full px-3 py-3 bg-slate-50 border border-slate-200 rounded-xl outline-none font-bold text-sm text-slate-700 focus:ring-2 focus:ring-blue-500" />
+              </div>
+              <div>
+                <label className="block text-[10px] font-extrabold text-slate-400 uppercase tracking-widest mb-2">Sampai Tgl</label>
+                <input type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)} className="w-full px-3 py-3 bg-slate-50 border border-slate-200 rounded-xl outline-none font-bold text-sm text-slate-700 focus:ring-2 focus:ring-blue-500" />
+              </div>
+            </div>
+
+            <button onClick={handleCalculateBilling} disabled={loading} className="w-full py-3.5 bg-slate-800 hover:bg-slate-700 text-white font-bold rounded-xl shadow-lg shadow-slate-800/20 transition-all active:scale-95 mt-4">
+              {loading ? "Menghitung..." : "🔄 Kalkulasi Tagihan"}
+            </button>
+          </div>
+        </div>
+
+        {/* KOLOM KANAN: PREVIEW INVOICE */}
+        <div className="lg:col-span-2 bg-slate-50 p-8 rounded-[2rem] border border-slate-200 shadow-inner flex flex-col relative min-h-[500px]">
+          {!billingData ? (
+            <div className="flex-1 flex flex-col items-center justify-center text-slate-400">
+              <span className="text-6xl mb-4">🧾</span>
+              <p className="font-bold">Silakan tarik data tagihan di kolom kiri.</p>
+            </div>
+          ) : (
+            <div className="flex flex-col h-full">
+              <div className="flex justify-between items-start mb-6 border-b border-slate-200 pb-6">
+                <div>
+                  <h3 className="text-2xl font-black text-slate-800">Draf Penagihan Katering</h3>
+                  <p className="text-sm font-medium text-slate-500">{billingData.vendor.brand} • Periode: {formatTanggalIndo(startDate)} - {formatTanggalIndo(endDate)}</p>
+                </div>
+                {invoiceStatus === 'Terkunci' && (
+                  <span className="bg-emerald-100 text-emerald-700 font-bold px-4 py-2 rounded-xl text-sm">✅ Terkunci Permanen</span>
+                )}
+              </div>
+
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
+                <div className="bg-white p-4 rounded-xl border border-slate-100 shadow-sm text-center">
+                  <p className="text-[10px] font-extrabold text-slate-400 uppercase">Valid Box</p>
+                  <p className="text-xl font-black text-slate-700">{billingData.totalBox}</p>
+                </div>
+                <div className="bg-white p-4 rounded-xl border border-slate-100 shadow-sm text-center">
+                  <p className="text-[10px] font-extrabold text-slate-400 uppercase">Valid Prasmanan</p>
+                  <p className="text-xl font-black text-slate-700">{billingData.totalPrasmanan}</p>
+                </div>
+                <div className="bg-rose-50 p-4 rounded-xl border border-rose-100 shadow-sm text-center">
+                  <p className="text-[10px] font-extrabold text-rose-400 uppercase">Cacat / Defect</p>
+                  <p className="text-xl font-black text-rose-600">{billingData.totalDefect}</p>
+                </div>
+                <div className="bg-white p-4 rounded-xl border border-slate-100 shadow-sm text-center">
+                  <p className="text-[10px] font-extrabold text-slate-400 uppercase">Total Subtotal</p>
+                  <p className="text-sm font-black text-slate-700 mt-1">{formatRupiah(billingData.subtotal)}</p>
+                </div>
+              </div>
+
+              <div className="bg-white p-6 rounded-2xl border border-slate-200 mb-6 flex items-center justify-between shadow-sm">
+                <div>
+                  <h4 className="font-bold text-slate-800">Pemotongan / Denda (Jika Ada)</h4>
+                  <p className="text-xs text-slate-500 font-medium">Berdasarkan total cacat ({billingData.totalDefect} porsi) & QC notes.</p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="font-black text-slate-400">Rp</span>
+                  <input 
+                    type="number" 
+                    min="0"
+                    disabled={invoiceStatus === 'Terkunci'}
+                    value={penaltyAmount} 
+                    onChange={(e) => setPenaltyAmount(parseInt(e.target.value) || 0)} 
+                    className="w-40 px-4 py-2 bg-rose-50 border border-rose-200 rounded-xl outline-none font-black text-rose-600 text-right focus:ring-2 focus:ring-rose-500 disabled:opacity-50" 
+                  />
+                </div>
+              </div>
+
+              <div className="bg-blue-600 p-6 rounded-2xl text-white flex justify-between items-center shadow-lg shadow-blue-600/30 mb-8">
+                <div>
+                  <p className="text-[10px] font-extrabold text-blue-200 uppercase tracking-widest">Grand Total Dibayarkan</p>
+                  <p className="text-3xl font-black">{formatRupiah(grandTotal)}</p>
+                </div>
+              </div>
+
+              <div className="mt-auto flex gap-4">
+                {invoiceStatus !== 'Terkunci' ? (
+                  <button onClick={handleSaveInvoice} className="flex-1 py-4 bg-emerald-500 hover:bg-emerald-600 text-white font-black rounded-xl shadow-lg shadow-emerald-500/30 transition-all active:scale-95">
+                    💾 Kunci & Simpan Tagihan
+                  </button>
+                ) : (
+                  <button onClick={handlePrint} className="flex-1 py-4 bg-slate-800 hover:bg-slate-700 text-white font-black rounded-xl shadow-lg shadow-slate-800/30 transition-all active:scale-95 flex items-center justify-center gap-2">
+                    🖨️ Cetak Dokumen BAST & Invoice Resmi
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* AREA PRINT (TERISOLASI) */}
+      {billingData && (
+        <div id="printable-bast-area" className="hidden">
+          <div className="text-center mb-8 border-b-2 border-black pb-6">
+            <h1 className="text-2xl font-black uppercase">Berita Acara Serah Terima (BAST) & Rincian Tagihan</h1>
+            <h2 className="text-lg font-bold mt-1">Layanan Katering Madrasah Istiqlal Jakarta</h2>
+            <p className="text-sm mt-2">Periode Layanan: {formatTanggalIndo(startDate)} s.d {formatTanggalIndo(endDate)}</p>
+          </div>
+
+          <div className="mb-6 flex justify-between">
+            <div>
+              <p className="font-bold">Kepada Yth,</p>
+              <p className="font-bold text-lg">{billingData.vendor.brand}</p>
+              <p>{billingData.vendor.name}</p>
+              <p>{billingData.vendor.address}</p>
+              <p>WA: +{billingData.vendor.whatsapp_number}</p>
+            </div>
+          </div>
+
+          <p className="mb-4">Berdasarkan hasil rekapitulasi QC (Quality Control) Dapur Pusat MIJ, berikut adalah rincian tagihan katering yang telah disetujui:</p>
+
+          <table className="w-full text-left border-collapse border border-black mb-6">
+            <thead>
+              <tr className="bg-gray-100">
+                <th className="border border-black p-2">Kategori Layanan Katering</th>
+                <th className="border border-black p-2 text-center">Jml Porsi</th>
+                <th className="border border-black p-2 text-right">Harga Satuan</th>
+                <th className="border border-black p-2 text-right">Total (Rp)</th>
+              </tr>
+            </thead>
+            <tbody>
+              {billingData.totalPegawai > 0 && (
+                <tr>
+                  <td className="border border-black p-2">Kategori Pegawai (Pusat & Satdik)</td>
+                  <td className="border border-black p-2 text-center">{billingData.totalPegawai} Porsi</td>
+                  <td className="border border-black p-2 text-right">{formatRupiah(billingData.pricePegawai)}</td>
+                  <td className="border border-black p-2 text-right">{formatRupiah(billingData.subPegawai)}</td>
+                </tr>
+              )}
+              {billingData.totalRendah > 0 && (
+                <tr>
+                  <td className="border border-black p-2">Kategori Kelas Rendah (KB, RA, MI 1-3)</td>
+                  <td className="border border-black p-2 text-center">{billingData.totalRendah} Porsi</td>
+                  <td className="border border-black p-2 text-right">{formatRupiah(billingData.priceRendah)}</td>
+                  <td className="border border-black p-2 text-right">{formatRupiah(billingData.subRendah)}</td>
+                </tr>
+              )}
+              {billingData.totalTinggi > 0 && (
+                <tr>
+                  <td className="border border-black p-2">Kategori Kelas Tinggi (MI 4-6, MTs, MA)</td>
+                  <td className="border border-black p-2 text-center">{billingData.totalTinggi} Porsi</td>
+                  <td className="border border-black p-2 text-right">{formatRupiah(billingData.priceTinggi)}</td>
+                  <td className="border border-black p-2 text-right">{formatRupiah(billingData.subTinggi)}</td>
+                </tr>
+              )}
+              {penaltyAmount > 0 && (
+                <tr>
+                  <td colSpan="3" className="border border-black p-2 text-right font-bold italic">Dikurangi: Penyesuaian/Denda QC</td>
+                  <td className="border border-black p-2 text-right font-bold text-red-600">- {formatRupiah(penaltyAmount)}</td>
+                </tr>
+              )}
+              <tr>
+                <td colSpan="3" className="border border-black p-2 text-right font-black uppercase bg-gray-100">Total Dibayarkan (Grand Total)</td>
+                <td className="border border-black p-2 text-right font-black text-lg bg-gray-100">{formatRupiah(grandTotal)}</td>
+              </tr>
+            </tbody>
+          </table>
+
+          {billingData.qcNotesList.length > 0 && (
+            <div className="mb-12 text-sm">
+              <p className="font-bold underline mb-1">Catatan Evaluasi / Kerusakan (QC):</p>
+              <ul className="list-disc pl-5">
+                {billingData.qcNotesList.map((note, idx) => (
+                  <li key={idx}>{note}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          <div className="grid grid-cols-2 gap-8 text-center mt-16 pt-8">
+            <div>
+              <p className="mb-20">Pihak Pertama (MIJ),</p>
+              <p className="font-bold underline">Agus Wahyudi</p>
+              <p className="text-sm">Kasubag Umum</p>
+            </div>
+            <div>
+              <p className="mb-20">Pihak Kedua (Mitra Katering),</p>
+              <p className="font-bold underline">......................................</p>
+              <p className="text-sm">{billingData.vendor.brand}</p>
+            </div>
+          </div>
+        </div>
+      )}
+    </AdminLayout>
+  );
+}

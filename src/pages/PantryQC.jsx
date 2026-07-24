@@ -5,7 +5,11 @@ import PantryLayout from '../components/PantryLayout';
 export default function PantryQC() {
   const [vendors, setVendors] = useState([]);
   const [selectedVendor, setSelectedVendor] = useState('');
+  
+  // State Target & ID PO dari database vendor_orders
+  const [currentOrderId, setCurrentOrderId] = useState(null);
   const [expectedPorsi, setExpectedPorsi] = useState({ box: 0, prasmanan: 0 });
+  const [qcStatus, setQcStatus] = useState('Menunggu');
   const [loading, setLoading] = useState(false);
 
   // Form QC State
@@ -14,7 +18,15 @@ export default function PantryQC() {
   const [condition, setCondition] = useState('Baik & Lengkap');
   const [notes, setNotes] = useState('');
 
-  const today = new Date().toLocaleDateString('en-CA');
+  // Format tanggal lokal agar anti-meleset karena Timezone
+  const getTodayLocal = () => {
+    const d = new Date();
+    const yyyy = d.getFullYear();
+    const mm = String(d.getMonth() + 1).padStart(2, '0');
+    const dd = String(d.getDate()).padStart(2, '0');
+    return `${yyyy}-${mm}-${dd}`;
+  };
+  const today = getTodayLocal();
 
   useEffect(() => {
     fetchVendors();
@@ -25,83 +37,94 @@ export default function PantryQC() {
     if (data) setVendors(data);
   };
 
-  // MESIN HITUNG QC (Menggabungkan Siswa & Pegawai)
+  // MESIN PENARIK DATA PO (Jauh lebih ringan karena langsung ambil dari vendor_orders)
   useEffect(() => {
-    const calculateExpected = async () => {
+    const fetchTargetPO = async () => {
       if (!selectedVendor) {
-        setExpectedPorsi({ box: 0, prasmanan: 0 });
+        resetForm();
         return;
       }
       
       setLoading(true);
       try {
-        const { data: mappings } = await supabase.from('vendor_mapping').select('*');
-        const { data: orders } = await supabase.from('orders').select('*').eq('order_date', today);
-        const { data: extras } = await supabase.from('daily_extras').select('*').eq('record_date', today).maybeSingle();
-        
-        let sumBox = 0;
-        let sumPrasmanan = 0;
+        const { data: poData, error } = await supabase
+          .from('vendor_orders')
+          .select('*')
+          .eq('vendor_id', selectedVendor)
+          .eq('order_date', today)
+          .maybeSingle();
 
-        // 1. Hitung Pesanan Siswa
-        if (orders && mappings) {
-          orders.forEach(order => {
-            let rule = mappings.find(m => m.target_type === 'class' && m.target_value === order.class_name);
-            if (!rule) rule = mappings.find(m => m.target_type === 'satdik' && m.target_value === order.satdik_id);
-
-            if (rule && rule.vendor_id === selectedVendor) {
-              
-              // --- PERBAIKAN DI SINI: Mesin sekarang mendeteksi kata "Kotak" maupun "Box" ---
-              const tipe = (order.serve_type || '').toLowerCase();
-              const isBox = tipe.includes('box') || tipe.includes('kotak');
-              
-              if (isBox) {
-                sumBox += (order.total_netto || 0);
-              } else {
-                sumPrasmanan += (order.total_netto || 0);
-              }
-            }
-          });
-        }
-
-        // 2. Hitung Pesanan Ekstra (Pegawai & Tamu)
-        if (extras && mappings) {
-          // Cari aturan vendor untuk PUSAT/GURU
-          const rulePusat = mappings.find(m => m.target_type === 'pegawai' && (m.target_value === 'PUSAT' || m.target_value === 'GURU'));
-          if (rulePusat && rulePusat.vendor_id === selectedVendor) {
-            sumBox += (extras.pegawai_hadir || 0); // Asumsi pegawai selalu pakai Box
+        if (poData) {
+          setCurrentOrderId(poData.id);
+          setExpectedPorsi({ box: poData.box_qty || 0, prasmanan: poData.prasmanan_qty || 0 });
+          setQcStatus(poData.qc_status || 'Menunggu');
+          
+          // Jika sudah pernah di-QC, tampilkan data lamanya
+          if (poData.qc_status === 'Selesai') {
+            setReceivedBox(poData.actual_box_qty || 0);
+            setReceivedPrasmanan(poData.actual_prasmanan_qty || 0);
+            setNotes(poData.qc_notes ? poData.qc_notes.replace(/^\[.*?\]\s*/, '') : ''); // Hapus tag kondisi saat diload
+          } else {
+            // Default isi form dengan expected porsi agar admin tidak capek ngetik jika pas
+            setReceivedBox(poData.box_qty || 0);
+            setReceivedPrasmanan(poData.prasmanan_qty || 0);
+            setNotes('');
           }
-
-          // Cari aturan vendor untuk TAMU
-          const ruleTamu = mappings.find(m => m.target_type === 'pegawai' && m.target_value === 'TAMU');
-          if (ruleTamu && ruleTamu.vendor_id === selectedVendor) {
-            sumBox += (extras.tamu || 0) + (extras.pekerja_lepas || 0);
-          }
+        } else {
+          // Jika tidak ada PO hari ini untuk vendor tsb
+          setCurrentOrderId(null);
+          setExpectedPorsi({ box: 0, prasmanan: 0 });
+          resetForm();
         }
-
-        setExpectedPorsi({ box: sumBox, prasmanan: sumPrasmanan });
-        
       } catch (error) {
-        console.error("QC Calculation error:", error);
+        console.error("Gagal menarik data PO:", error);
       } finally {
         setLoading(false);
       }
     };
 
-    calculateExpected();
-  }, [selectedVendor]);
+    fetchTargetPO();
+  }, [selectedVendor, today]);
+
+  const resetForm = () => {
+    setReceivedBox(0); 
+    setReceivedPrasmanan(0); 
+    setNotes(''); 
+    setCondition('Baik & Lengkap');
+    setQcStatus('Menunggu');
+  };
 
   const handleSubmitQC = async () => {
     if (!selectedVendor) return alert("Pilih vendor terlebih dahulu!");
+    if (!currentOrderId) return alert("Belum ada Surat Pesanan (PO) untuk vendor ini hari ini. Silakan 'Tarik Rekap' di menu Kirim ke Vendor terlebih dahulu.");
     
+    setLoading(true);
     try {
-      // (Opsional: Logika insert ke database QC sungguhan bisa ditaruh di sini nantinya)
+      // Kalkulasi jumlah cacat/selisih otomatis
+      const defectBox = Math.max(0, expectedPorsi.box - receivedBox);
+      const defectPras = Math.max(0, expectedPorsi.prasmanan - receivedPrasmanan);
+      const totalDefect = defectBox + defectPras;
+
+      const finalNotes = `[${condition}] ${notes}`.trim();
+
+      // UPDATE DATA KE DATABASE UNTUK BILLING NANTI
+      const { error } = await supabase.from('vendor_orders').update({
+        actual_box_qty: receivedBox,
+        actual_prasmanan_qty: receivedPrasmanan,
+        defect_qty: totalDefect,
+        qc_notes: finalNotes,
+        qc_status: 'Selesai'
+      }).eq('id', currentOrderId);
+
+      if (error) throw error;
       
-      alert(`Laporan QC untuk vendor berhasil dikunci!\n\nBox Diterima: ${receivedBox} dari target ${expectedPorsi.box}\nPrasmanan Diterima: ${receivedPrasmanan} dari target ${expectedPorsi.prasmanan}`);
+      alert(`✅ Laporan QC berhasil dikunci ke sistem!\n\nBox Diterima: ${receivedBox} / ${expectedPorsi.box}\nPrasmanan Diterima: ${receivedPrasmanan} / ${expectedPorsi.prasmanan}`);
+      setQcStatus('Selesai');
       
-      // Reset Form
-      setReceivedBox(0); setReceivedPrasmanan(0); setNotes(''); setSelectedVendor('');
     } catch (error) {
       alert("Gagal menyimpan QC: " + error.message);
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -121,7 +144,10 @@ export default function PantryQC() {
 
           {selectedVendor ? (
             <div className="bg-slate-800 p-6 rounded-2xl border border-slate-700 z-10 animate-fade-in">
-              <p className="text-xs font-medium text-slate-400 mb-4">Target (Berdasarkan Mapping + Pegawai):</p>
+              <div className="flex justify-between items-center mb-4">
+                <p className="text-xs font-medium text-slate-400">Target PO Hari Ini:</p>
+                {qcStatus === 'Selesai' && <span className="text-[9px] bg-emerald-500/20 text-emerald-400 px-2 py-1 rounded uppercase font-bold tracking-widest">Tervalidasi ✅</span>}
+              </div>
               <div className="flex gap-4">
                 <div className="flex-1 bg-slate-900 p-4 rounded-xl border border-slate-700/50 text-center">
                   <p className="text-[10px] font-extrabold text-slate-500 uppercase">Total Box</p>
@@ -132,6 +158,9 @@ export default function PantryQC() {
                   <p className="text-3xl font-black text-white">{loading ? '...' : expectedPorsi.prasmanan}</p>
                 </div>
               </div>
+              {!currentOrderId && !loading && (
+                <p className="text-[10px] text-rose-400 mt-4 font-bold text-center">⚠️ Belum ada PO di-generate untuk vendor ini hari ini.</p>
+              )}
             </div>
           ) : (
             <div className="mt-auto text-center z-10 opacity-50">
@@ -141,7 +170,14 @@ export default function PantryQC() {
         </div>
 
         {/* KOLOM KANAN: FORM VALIDASI */}
-        <div className="lg:col-span-2 bg-white p-8 rounded-[2rem] shadow-sm border border-slate-100 flex flex-col">
+        <div className="lg:col-span-2 bg-white p-8 rounded-[2rem] shadow-sm border border-slate-100 flex flex-col relative">
+          {/* Layer Transparan jika belum pilih vendor atau belum ada PO */}
+          {(!selectedVendor || !currentOrderId) && (
+            <div className="absolute inset-0 bg-white/60 backdrop-blur-sm z-20 rounded-[2rem] flex items-center justify-center">
+              <p className="font-bold text-slate-400">Silakan pilih vendor yang memiliki jadwal PO hari ini.</p>
+            </div>
+          )}
+
           <h3 className="text-xl font-bold text-slate-800 mb-8 border-b border-slate-100 pb-4">Cek Fisik & Validasi Kedatangan</h3>
 
           <div className="grid grid-cols-2 gap-6 mb-8">
@@ -176,8 +212,12 @@ export default function PantryQC() {
               <input type="text" value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Opsional: Tuliskan nama supir atau detail jika ada makanan yang rusak..." className="w-full px-5 py-4 bg-slate-50 border-none rounded-2xl font-medium text-slate-600 outline-none focus:ring-2 focus:ring-blue-500 text-sm" />
             </div>
 
-            <button onClick={handleSubmitQC} className="w-full py-4 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-2xl shadow-xl shadow-blue-600/30 transition-all active:scale-95">
-              Kunci & Simpan Laporan QC
+            <button 
+              onClick={handleSubmitQC} 
+              disabled={loading}
+              className={`w-full py-4 font-bold rounded-2xl shadow-xl transition-all active:scale-95 ${qcStatus === 'Selesai' ? 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-emerald-600/30' : 'bg-blue-600 hover:bg-blue-700 text-white shadow-blue-600/30'}`}
+            >
+              {loading ? 'Menyimpan...' : qcStatus === 'Selesai' ? '🔄 Perbarui Laporan QC' : 'Kunci & Simpan Laporan QC'}
             </button>
           </div>
           

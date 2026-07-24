@@ -25,6 +25,7 @@ import AdminAudit from './pages/AdminAudit';
 import WakasisComplaint from './pages/WakasisComplaint';
 import AdminComplaints from './pages/AdminComplaints';
 import ParentPortal from './pages/ParentPortal';
+import VendorBilling from './pages/VendorBilling';
 
 export default function App() {
   return (
@@ -78,6 +79,14 @@ export default function App() {
         
         {/* Pramubakti */}
         <Route path="/pramubakti" element={<ProtectedRoute allowedRoles={['pramubakti', 'admin']}><PramubaktiDashboard /></ProtectedRoute>} />
+        <Route 
+          path="/admin/billing" 
+          element={
+            <ProtectedRoute allowedRoles={['admin']}>
+              <VendorBilling />
+            </ProtectedRoute>
+          } 
+        />
 
       </Routes>
     </BrowserRouter>

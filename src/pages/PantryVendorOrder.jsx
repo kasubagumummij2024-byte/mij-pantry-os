@@ -51,7 +51,6 @@ export default function PantryVendorOrder() {
       let sumBoxOverall = 0;
       let sumPrasmananOverall = 0;
       let tempDaily = {}; 
-      
       let unprocessedDates = new Set();
 
       if (orders && mappings) {
@@ -79,7 +78,11 @@ export default function PantryVendorOrder() {
             const tgl = order.order_date;
             
             if (!tempDaily[tgl]) {
-              tempDaily[tgl] = { box: 0, prasmanan: 0, total: 0, satdik: {}, notes: [] };
+              tempDaily[tgl] = { 
+                box: 0, prasmanan: 0, total: 0, 
+                pegawai: 0, rendah: 0, tinggi: 0, // <--- 3 Keranjang Baru
+                satdik: {}, notes: [] 
+              };
             }
 
             const satdikName = order.satdik_id || 'Umum';
@@ -90,8 +93,8 @@ export default function PantryVendorOrder() {
             const tipe = (order.serve_type || '').toLowerCase();
             const netto = order.porsi_masak != null ? order.porsi_masak : (order.total_netto || 0);
 
+            // 1. Catat Format Penyajian (Box/Prasmanan) untuk kebutuhan Dapur & Vendor
             const isBox = tipe.includes('box') || tipe.includes('kotak');
-
             if (isBox) {
               tempDaily[tgl].box += netto;
               tempDaily[tgl].satdik[satdikName].box += netto; 
@@ -102,11 +105,41 @@ export default function PantryVendorOrder() {
               sumPrasmananOverall += netto;
             }
             tempDaily[tgl].total += netto;
+
+            // --- MESIN PEMILAH KATEGORI MUTLAK BERDASARKAN STRUKTUR KELAS MIJ ---
+            const satdikUP = (order.satdik_id || '').toUpperCase();
+            const kelasUP = (order.class_name || '').toUpperCase();
             
-            if (order.special_request && order.special_request.trim() !== '' && order.special_request !== 'Menu Standar') {
-              const displayType = isBox ? 'Box' : 'Prasmanan';
-              tempDaily[tgl].notes.push(`- Kelas ${order.class_name}: ${order.special_request} *(${netto} ${displayType})*`);
+            let category = 'tinggi'; // Default aman
+
+            if (satdikUP.includes('KEPEGAWAIAN') || satdikUP.includes('PUSAT') || satdikUP.includes('GURU') || satdikUP.includes('PEGAWAI')) {
+              category = 'pegawai';
+            } 
+            else if (satdikUP.includes('KB') || satdikUP.includes('KELOMPOK BERMAIN') || satdikUP.includes('RA') || satdikUP.includes('RAUDHATUL') || satdikUP.includes('TK') || satdikUP.includes('PAUD') || kelasUP.startsWith('BB') || kelasUP.startsWith('BK')) {
+              category = 'rendah'; // KB & RA mutlak Kelas Rendah
+            } 
+            else if (kelasUP.startsWith('7') || kelasUP.startsWith('8') || kelasUP.startsWith('9') || satdikUP.includes('MTS') || satdikUP.includes('TSANAWIYAH')) {
+              category = 'tinggi'; // MTs (Kelas 7, 8, 9) mutlak Kelas Tinggi
+            } 
+            else if (kelasUP.startsWith('X') || satdikUP.includes('MA') || satdikUP.includes('ALIYAH')) {
+              category = 'tinggi'; // MA (X, XI, XII) mutlak Kelas Tinggi
+            } 
+            else {
+              // Madrasah Ibtidaiyah (MI) menggunakan angka kelas 1 s.d 6
+              const cleanClassNumber = kelasUP.replace(/[^0-9]/g, '');
+              const classNum = cleanClassNumber ? parseInt(cleanClassNumber) : 0;
+
+              if (classNum >= 1 && classNum <= 3) {
+                category = 'rendah'; // MI Kelas 1, 2, 3
+              } else {
+                category = 'tinggi'; // MI Kelas 4, 5, 6
+              }
             }
+
+            // Masukkan porsi ke keranjang yang tepat
+            if (category === 'pegawai') tempDaily[tgl].pegawai += netto;
+            else if (category === 'rendah') tempDaily[tgl].rendah += netto;
+            else tempDaily[tgl].tinggi += netto;
           }
         });
       }
@@ -190,7 +223,10 @@ export default function PantryVendorOrder() {
         order_date: date,
         vendor_id: selectedVendor,
         box_qty: dailyResults[date].box,
-        prasmanan_qty: dailyResults[date].prasmanan
+        prasmanan_qty: dailyResults[date].prasmanan,
+        target_pegawai: dailyResults[date].pegawai,
+        target_rendah: dailyResults[date].rendah,
+        target_tinggi: dailyResults[date].tinggi
       }));
 
       const { error } = await supabase.from('vendor_orders').insert(payloads);
