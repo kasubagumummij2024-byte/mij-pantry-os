@@ -106,40 +106,53 @@ export default function PantryVendorOrder() {
             }
             tempDaily[tgl].total += netto;
 
-            // --- MESIN PEMILAH KATEGORI MUTLAK BERDASARKAN STRUKTUR KELAS MIJ ---
-            const satdikUP = (order.satdik_id || '').toUpperCase();
-            const kelasUP = (order.class_name || '').toUpperCase();
-            
-            let category = 'tinggi'; // Default aman
+            // --- KODE PEMILAH TUNGGAL DAN FINAL ---
+          const rawSatdik = order.satdik_id || '';
+          const rawKelas = order.class_name || '';
+          
+          const satdikUP = rawSatdik.toUpperCase().replace(/\s+/g, ' ').trim(); 
+          const kelasUP = rawKelas.toUpperCase().replace(/\s+/g, ' ').trim();
+          
+          const KELAS_RENDAH = [
+            'A6', 'BB 1', 'BB 2', 'BK 1', 'BK 2', 
+            'A1', 'A2', 'A3', 'A4', 'A5', 'B1', 'B2', 'B3', 'B4', 'B5', 'B6',
+            '1A', '1B', '1C', '2A', '2B', '2C', '3A', '3B', '3C'
+          ];
 
-            if (satdikUP.includes('KEPEGAWAIAN') || satdikUP.includes('PUSAT') || satdikUP.includes('GURU') || satdikUP.includes('PEGAWAI')) {
-              category = 'pegawai';
-            } 
-            else if (satdikUP.includes('KB') || satdikUP.includes('KELOMPOK BERMAIN') || satdikUP.includes('RA') || satdikUP.includes('RAUDHATUL') || satdikUP.includes('TK') || satdikUP.includes('PAUD') || kelasUP.startsWith('BB') || kelasUP.startsWith('BK')) {
-              category = 'rendah'; // KB & RA mutlak Kelas Rendah
-            } 
-            else if (kelasUP.startsWith('7') || kelasUP.startsWith('8') || kelasUP.startsWith('9') || satdikUP.includes('MTS') || satdikUP.includes('TSANAWIYAH')) {
-              category = 'tinggi'; // MTs (Kelas 7, 8, 9) mutlak Kelas Tinggi
-            } 
-            else if (kelasUP.startsWith('X') || satdikUP.includes('MA') || satdikUP.includes('ALIYAH')) {
-              category = 'tinggi'; // MA (X, XI, XII) mutlak Kelas Tinggi
-            } 
-            else {
-              // Madrasah Ibtidaiyah (MI) menggunakan angka kelas 1 s.d 6
-              const cleanClassNumber = kelasUP.replace(/[^0-9]/g, '');
-              const classNum = cleanClassNumber ? parseInt(cleanClassNumber) : 0;
+          const KELAS_TINGGI = [
+            '4A', '4B', '5A', '5B', '5C', '6A', '6B', 
+            '7A', '7B', '7C', '8A', '8B', '8C', '9A', '9B', '9C',
+            'X-A', 'X-B', 'XI-A', 'XI-B', 'XII-A', 'XII-B'
+          ];
+          
+          let category = 'tinggi'; 
 
-              if (classNum >= 1 && classNum <= 3) {
-                category = 'rendah'; // MI Kelas 1, 2, 3
-              } else {
-                category = 'tinggi'; // MI Kelas 4, 5, 6
-              }
+          if (satdikUP === 'KEPEGAWAIAN' || satdikUP === 'PUSAT' || satdikUP.includes('PEGAWAI')) {
+            category = 'pegawai';
+          } 
+          else if (KELAS_RENDAH.includes(kelasUP)) {
+            category = 'rendah';
+          } 
+          else if (KELAS_TINGGI.includes(kelasUP)) {
+            category = 'tinggi';
+          } 
+          else {
+            if (satdikUP.includes('KB') || satdikUP.includes('RA') || satdikUP.includes('BERMAIN') || satdikUP.includes('RAUDHATUL')) {
+              category = 'rendah';
+            } else if (satdikUP.includes('MTS') || satdikUP.includes('TSANAWIYAH') || satdikUP.includes('MA') || satdikUP.includes('ALIYAH')) {
+              category = 'tinggi';
+            } else if (satdikUP.includes('MI') || satdikUP.includes('IBTIDAIYAH')) {
+              const classNum = parseInt(kelasUP.replace(/[^0-9]/g, '')) || 0;
+              category = (classNum >= 1 && classNum <= 3) ? 'rendah' : 'tinggi';
             }
+          }
 
-            // Masukkan porsi ke keranjang yang tepat
-            if (category === 'pegawai') tempDaily[tgl].pegawai += netto;
-            else if (category === 'rendah') tempDaily[tgl].rendah += netto;
-            else tempDaily[tgl].tinggi += netto;
+          console.log(`[RADAR FINAL] Kelas: "${kelasUP}" -> Masuk ke Keranjang: ${category}`);
+
+          if (category === 'pegawai') tempDaily[tgl].pegawai += netto;
+          else if (category === 'rendah') tempDaily[tgl].rendah += netto;
+          else tempDaily[tgl].tinggi += netto;
+          // -------------------------------------------------------------
           }
         });
       }

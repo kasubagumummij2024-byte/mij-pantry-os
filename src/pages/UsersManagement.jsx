@@ -18,6 +18,9 @@ export default function UsersManagement() {
 
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [editData, setEditData] = useState({ id: '', nip: '', full_name: '', role: '', satdik_id: '' });
+  const [resetModal, setResetModal] = useState({ isOpen: false, userId: '', userName: '' });
+  const [newPassword, setNewPassword] = useState('');
+  const [isResetting, setIsResetting] = useState(false);
 
   useEffect(() => {
     fetchUsers();
@@ -51,6 +54,29 @@ export default function UsersManagement() {
       setTotalData(count || 0); // <--- MENYIMPAN TOTAL DATA KE STATE
     }
     setLoading(false);
+  };
+
+  const handleResetPassword = async () => {
+    if (newPassword.length < 6) return alert('Password minimal 6 karakter!');
+    
+    setIsResetting(true);
+    try {
+      // Memanggil ruang rahasia (Edge Function) yang baru saja kita buat
+      const { data, error } = await supabase.functions.invoke('reset-admin-password', {
+        body: { userId: resetModal.userId, newPassword: newPassword }
+      });
+
+      if (error) throw error;
+      if (data.error) throw new Error(data.error); // Tangkap error dari backend
+
+      alert(`Password untuk ${resetModal.userName} berhasil direset!`);
+      setResetModal({ isOpen: false, userId: '', userName: '' });
+      setNewPassword('');
+    } catch (error) {
+      alert('Gagal mereset password: ' + error.message);
+    } finally {
+      setIsResetting(false);
+    }
   };
 
   const resetFilters = () => {
@@ -167,6 +193,20 @@ export default function UsersManagement() {
                     <td className="p-4 border-b border-slate-50 group-last:border-0"><span className="bg-purple-50 text-purple-700 px-3 py-1 rounded-lg text-xs font-bold uppercase tracking-wider">{user.role}</span></td>
                     <td className="p-4 text-sm font-bold text-slate-600 border-b border-slate-50 group-last:border-0">{user.satdik_id || '-'}</td>
                     <td className="p-4 text-right border-b border-slate-50 group-last:border-0"><button onClick={() => handleEditClick(user)} className="text-slate-400 hover:text-blue-600 font-bold text-sm bg-white hover:bg-blue-50 px-3 py-1.5 rounded-lg transition">Edit</button></td>
+                    {/* KOLOM AKSI (Bungkus tombol di dalam tag <td>) */}
+                    <td className="p-4 border-b border-slate-50">
+                      <button 
+                        onClick={() => setResetModal({ 
+                          isOpen: true, 
+                          userId: user.id,   // <-- Ganti 'row' menjadi variabel map Kawan (misal: user.id)
+                          userName: user.name // <-- Ganti 'row' menjadi variabel map Kawan (misal: user.name)
+                        })}
+                        className="p-2 bg-rose-50 text-rose-600 rounded-lg hover:bg-rose-100 transition"
+                        title="Reset Password"
+                      >
+                        🔑
+                      </button>
+                    </td>
                   </tr>
                 ))
               )}
@@ -217,6 +257,53 @@ export default function UsersManagement() {
           </div>
         </div>
       )}
+
+      {/* MODAL RESET PASSWORD */}
+      {resetModal.isOpen && (
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center z-50 p-4 animate-fade-in">
+          <div className="bg-white rounded-[2rem] w-full max-w-sm overflow-hidden shadow-2xl flex flex-col border border-white/20 p-6">
+            <div className="mb-6 text-center">
+              <div className="w-16 h-16 bg-rose-100 text-rose-600 rounded-full flex items-center justify-center text-3xl mx-auto mb-4 shadow-inner">
+                🔑
+              </div>
+              <h3 className="text-xl font-black text-slate-800">Reset Password</h3>
+              <p className="text-sm font-medium text-slate-500 mt-2">
+                Setel ulang sandi untuk <span className="font-bold text-slate-700">{resetModal.userName}</span>
+              </p>
+            </div>
+
+            <div className="mb-6">
+              <label className="block text-[10px] font-extrabold text-slate-400 uppercase tracking-widest mb-2">
+                Password Baru (Min. 6 Karakter)
+              </label>
+              <input 
+                type="text" 
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                placeholder="Contoh: 123456 atau NIP"
+                className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl text-sm font-bold text-slate-700 outline-none focus:ring-2 focus:ring-rose-500 transition"
+              />
+            </div>
+
+            <div className="flex gap-3 mt-auto">
+              <button 
+                onClick={() => setResetModal({ isOpen: false, userId: '', userName: '' })}
+                className="flex-1 py-3 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-xl font-bold text-sm transition"
+              >
+                Batal
+              </button>
+              <button 
+                onClick={handleResetPassword}
+                disabled={isResetting}
+                className="flex-1 py-3 bg-rose-600 hover:bg-rose-700 text-white rounded-xl font-bold text-sm shadow-lg shadow-rose-600/30 transition disabled:opacity-50"
+              >
+                {isResetting ? 'Memproses...' : 'Kunci Reset'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      
     </AdminLayout>
   );
 }
