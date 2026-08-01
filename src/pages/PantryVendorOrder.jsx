@@ -93,6 +93,14 @@ export default function PantryVendorOrder() {
             const tipe = (order.serve_type || '').toLowerCase();
             const netto = order.porsi_masak != null ? order.porsi_masak : (order.total_netto || 0);
 
+            // --- TAMBAHAN BARU: Tangkap Catatan Khusus & Detail Kepegawaian ---
+            const notes = order.special_request || order.catatan || '';
+            if (notes.trim() !== '' && notes.trim() !== 'Libur' && notes.trim() !== 'Menu Standar') {
+              // Masukkan ke keranjang catatan dengan format: [Unit - Kelas] Isi catatan
+              tempDaily[tgl].notes.push(`- [${satdikName} | ${order.class_name || 'Umum'}] ${notes}`);
+            }
+            // -------------------------------------------------------------------
+
             // 1. Catat Format Penyajian (Box/Prasmanan) untuk kebutuhan Dapur & Vendor
             const isBox = tipe.includes('box') || tipe.includes('kotak');
             if (isBox) {
