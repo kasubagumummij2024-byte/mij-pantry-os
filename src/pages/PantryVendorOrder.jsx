@@ -80,11 +80,10 @@ export default function PantryVendorOrder() {
             if (!tempDaily[tgl]) {
               tempDaily[tgl] = { 
                 box: 0, prasmanan: 0, total: 0, 
-                pegawai: 0, rendah: 0, tinggi: 0, // <--- 3 Keranjang Baru
-                satdik: {}, notes: [] 
+                pegawai: 0, rendah: 0, tinggi: 0,
+                satdik: {}, groupedNotes: {} // 🌟 Menggunakan object cerdas untuk grouping
               };
             }
-
             const satdikName = order.satdik_id || 'Umum';
             if (!tempDaily[tgl].satdik[satdikName]) {
               tempDaily[tgl].satdik[satdikName] = { box: 0, prasmanan: 0 };
@@ -93,14 +92,22 @@ export default function PantryVendorOrder() {
             const tipe = (order.serve_type || '').toLowerCase();
             const netto = order.porsi_masak != null ? order.porsi_masak : (order.total_netto || 0);
 
-            // --- TAMBAHAN BARU: Tangkap Catatan Khusus & Detail Kepegawaian ---
-            const notes = order.special_request || order.catatan || '';
-            if (notes.trim() !== '' && notes.trim() !== 'Libur' && notes.trim() !== 'Menu Standar') {
-              // Masukkan ke keranjang catatan dengan format: [Unit - Kelas] Isi catatan
-              tempDaily[tgl].notes.push(`- [${satdikName} | ${order.class_name || 'Umum'}] ${notes}`);
+            // --- LOGIKA BARU: Grouping Catatan Khusus agar Elegan & Tidak Repetitif ---
+            const notes = (order.special_request || order.catatan || '').trim();
+            if (notes !== '' && notes !== 'Libur' && notes !== 'Menu Standar') {
+              const targetName = order.class_name || 'Umum';
+              
+              if (!tempDaily[tgl].groupedNotes[notes]) {
+                tempDaily[tgl].groupedNotes[notes] = {};
+              }
+              if (!tempDaily[tgl].groupedNotes[notes][satdikName]) {
+                tempDaily[tgl].groupedNotes[notes][satdikName] = [];
+              }
+              // Kumpulkan nama kelas ke dalam kelompok teks catatannya
+              tempDaily[tgl].groupedNotes[notes][satdikName].push(targetName);
             }
-            // -------------------------------------------------------------------
-
+            // -------------------------------------------------------------------------
+            
             // 1. Catat Format Penyajian (Box/Prasmanan) untuk kebutuhan Dapur & Vendor
             const isBox = tipe.includes('box') || tipe.includes('kotak');
             if (isBox) {
@@ -211,9 +218,34 @@ export default function PantryVendorOrder() {
           });
         }
         
-        if (d.notes.length > 0) {
-          template += `⚠️ *Catatan Khusus:*\n${d.notes.join('\n')}\n`;
+        // --- RENDER CATATAN KHUSUS SUPER ELEGAN ---
+        const noteKeys = Object.keys(d.groupedNotes);
+        if (noteKeys.length > 0) {
+          template += `⚠️ *Catatan Khusus:*\n`;
+          noteKeys.forEach(noteText => {
+            const unitObj = d.groupedNotes[noteText];
+            const units = Object.keys(unitObj);
+            
+            // Format 1: Jika pesanan HANYA dari Kepegawaian (Tampil lurus 1 baris)
+            if (units.length === 1 && (units[0] === 'KEPEGAWAIAN' || units[0].includes('PEGAWAI'))) {
+              template += `  ▪️ [${units[0]}] ${noteText}\n`;
+              return;
+            }
+
+            // Format 2: Jika pesanan dari Unit Sekolah, gabungkan nama kelasnya
+            let applyTo = units.map(unit => {
+              const classes = unitObj[unit];
+              // Jika kelas yang pesan lebih dari 3 kelas, kita ringkas angkanya saja!
+              if (classes.length > 3) {
+                return `*${unit}* (${classes.length} Kelas)`;
+              }
+              return `*${unit}* (${classes.join(', ')})`;
+            }).join(' | ');
+
+            template += `  ▪️ *${noteText}*\n     👉 Berlaku u/: ${applyTo}\n`;
+          });
         }
+        // ------------------------------------------
       });
 
       template += `\n*📦 GRAND TOTAL PERIODE INI = ${grandTotal} Porsi*\n\nSesuai dengan pemetaan yang telah ditetapkan. Mohon disiapkan dengan baik dan dikirim tepat waktu ke Dapur Pusat MIJ.\n\nTerima kasih! 🙏\n\nWassalamu'alaikum Wr. Wb.`;
