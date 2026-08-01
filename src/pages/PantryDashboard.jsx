@@ -70,7 +70,10 @@ export default function PantryDashboard() {
           const d = o.order_date;
           const s = o.satdik_id;
           const netto = o.total_netto || 0;
-          const isBox = o.serve_type?.toLowerCase() === 'box' || o.serve_type?.toLowerCase() === 'kotak';
+          
+          // PERBAIKAN: Gunakan .includes agar kebal terhadap spasi ekstra dari database
+          const serveType = (o.serve_type || '').toLowerCase();
+          const isBox = serveType.includes('box') || serveType.includes('kotak');
 
           // Jika tanggal belum ada, buat wadahnya
           if (!groupedByDate[d]) {
