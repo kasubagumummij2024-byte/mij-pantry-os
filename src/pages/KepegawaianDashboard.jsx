@@ -42,6 +42,7 @@ export default function KepegawaianDashboard() {
   const [siswaMagang, setSiswaMagang] = useState({ KB: 0, RA: 0, MI: 0, MTs: 0, MA: 0 });
   const [serveType, setServeType] = useState('Box'); // <--- DEFAULT PENYAJIAN: BOX
   const [existingOrderId, setExistingOrderId] = useState(null);
+  const [specialRequest, setSpecialRequest] = useState(''); // <--- STATE CATATAN KHUSUS
 
   const totalMagang = Object.values(siswaMagang).reduce((acc, val) => acc + (parseInt(val) || 0), 0);
   const totalStaff = (parseInt(pegawaiMadrasah) || 0) + (parseInt(pegawaiTraining) || 0) + totalMagang;
@@ -79,10 +80,19 @@ export default function KepegawaianDashboard() {
         .maybeSingle();
 
       if (data) {
-        setExistingOrderId(data.id); // Menyimpan ID agar sistem melakukan UPDATE, bukan INSERT baru
+        setExistingOrderId(data.id);
         setServeType(data.serve_type || 'Box');
         
         const reqStr = data.special_request || '';
+        
+        // --- AMBIL CATATAN DARI DATABASE ---
+        // Jika format lama mengandung rincian staf, kita pisahkan baris catatannya jika ada teks tambahan
+        const lines = reqStr.split('\n');
+        // Baris pertama biasanya rincian angka, baris berikutnya adalah catatan murni (jika ada)
+        const customNote = lines.length > 1 ? lines.slice(1).join('\n') : (reqStr.includes('Pegawai:') ? '' : reqStr);
+        setSpecialRequest(customNote);
+        // ------------------------------------
+
         const match = reqStr.match(/Pegawai: (\d+), Training: (\d+), Magang: \d+ \(KB:(\d+), RA:(\d+), MI:(\d+), MTs:(\d+), MA:(\d+)\)/);
         
         if (match) {
@@ -101,11 +111,12 @@ export default function KepegawaianDashboard() {
           setSiswaMagang({ KB: 0, RA: 0, MI: 0, MTs: 0, MA: 0 });
         }
       } else {
-        setExistingOrderId(null); // Bersih, berarti belum ada order di tanggal ini
+        setExistingOrderId(null);
         setPegawaiMadrasah(0);
         setPegawaiTraining(0);
         setSiswaMagang({ KB: 0, RA: 0, MI: 0, MTs: 0, MA: 0 });
         setServeType('Box');
+        setSpecialRequest(''); // Reset catatan jadi kosong
       }
     } catch (err) {
       console.error("Gagal memuat order tanggal:", err);
@@ -146,7 +157,12 @@ export default function KepegawaianDashboard() {
 
     setLoading(true);
     try {
-      const rincianText = `Pegawai: ${pegawaiMadrasah}, Training: ${pegawaiTraining}, Magang: ${totalMagang} (KB:${siswaMagang.KB}, RA:${siswaMagang.RA}, MI:${siswaMagang.MI}, MTs:${siswaMagang.MTs}, MA:${siswaMagang.MA})`;
+      // Gabungkan rincian angka dengan catatan bebas agar terbaca sempurna oleh mesin PO vendor
+      let rincianText = `Pegawai: ${pegawaiMadrasah}, Training: ${pegawaiTraining}, Magang: ${totalMagang} (KB:${siswaMagang.KB}, RA:${siswaMagang.RA}, MI:${siswaMagang.MI}, MTs:${siswaMagang.MTs}, MA:${siswaMagang.MA})`;
+      
+      if (specialRequest.trim() !== '') {
+        rincianText += `\n${specialRequest.trim()}`;
+      }
 
       if (existingOrderId) {
         // PENCEGAH DUPLIKASI 1: Jika ID sudah ada di tanggal ini, lakukan UPDATE murni
@@ -327,6 +343,22 @@ export default function KepegawaianDashboard() {
                 <span className="text-xs font-extrabold text-teal-700 uppercase tracking-widest">Total Porsi Tanggal Ini:</span>
                 <span className="text-3xl font-black text-teal-700">{totalStaff} <span className="text-sm font-bold opacity-70">Orang</span></span>
               </div>
+
+              {/* --- KOTAK ISIAN CATATAN KHUSUS KEPEGAWAIAN --- */}
+              <div className="bg-slate-50 p-5 rounded-2xl border border-slate-100">
+                <label className="block text-[10px] font-extrabold text-slate-400 uppercase tracking-widest mb-2">
+                  Catatan Khusus / Instruksi Kepegawaian (Opsional)
+                </label>
+                <textarea
+                  rows="2"
+                  disabled={isWeeklyLocked}
+                  value={specialRequest}
+                  onChange={(e) => setSpecialRequest(e.target.value)}
+                  placeholder="Contoh: Pisahkan 5 porsi untuk ruang transit tamu VIP"
+                  className="w-full px-4 py-3 bg-white border border-slate-200 rounded-xl font-bold text-sm text-slate-700 outline-none focus:ring-2 focus:ring-teal-500 transition resize-none disabled:opacity-50"
+                ></textarea>
+              </div>
+              {/* ----------------------------------------------- */}
 
               <button type="submit" disabled={loading || isWeeklyLocked} className="w-full px-8 py-4 bg-teal-600 hover:bg-teal-700 text-white font-bold rounded-xl shadow-lg shadow-teal-600/30 transition active:scale-95 disabled:opacity-50">
                 {loading ? "Menyimpan..." : existingOrderId ? "🔄 Perbarui Pesanan Tanggal Ini" : "💾 Simpan Order Tanggal Ini"}
