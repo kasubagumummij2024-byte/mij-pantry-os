@@ -16,6 +16,9 @@ export default function PantryRekap() {
   const [editModal, setEditModal] = useState({ isOpen: false, data: null });
   const [submittingEdit, setSubmittingEdit] = useState(false);
 
+  // State untuk Fitur Revisi Efisiensi Pasca-Konfirmasi
+  const [editEffModal, setEditEffModal] = useState({ isOpen: false, orderId: null, rawTotal: 0, currentEff: 0, satdik: '', className: '' });
+  const [newEff, setNewEff] = useState('');
   const [filterDate, setFilterDate] = useState('');
   const [filterSatdik, setFilterSatdik] = useState('');
   const [filterClass, setFilterClass] = useState('');
@@ -319,6 +322,41 @@ export default function PantryRekap() {
   };
   // ------------------------------------------------------------------
 
+  // --- FUNGSI BARU: SESUAIKAN EFISIENSI PASCA-KONFIRMASI ---
+  const handleUpdateEfisiensi = async () => {
+    const effValue = Number(newEff);
+    if (effValue <= 0 || effValue > 100) return Swal.fire('Error', 'Masukkan persentase antara 1 - 100', 'error');
+
+    setLoading(true);
+    try {
+      const revisedNetto = Math.ceil(editEffModal.rawTotal * (effValue / 100));
+
+      // Karena sudah dikonfirmasi, kita langsung update nilai 'porsi_masak' di database
+      const { error } = await supabase
+        .from('orders')
+        .update({ porsi_masak: revisedNetto })
+        .eq('id', editEffModal.orderId);
+
+      if (error) throw error;
+
+      Swal.fire({
+        icon: 'success',
+        title: 'Berhasil!',
+        text: `Efisiensi diubah menjadi ${effValue}%. Porsi masak berubah menjadi ${revisedNetto}.`,
+        timer: 2500,
+        showConfirmButton: false
+      });
+
+      setEditEffModal({ isOpen: false, orderId: null, rawTotal: 0, currentEff: 0, satdik: '', className: '' });
+      fetchData();
+    } catch (error) {
+      Swal.fire('Gagal', 'Terjadi kesalahan: ' + error.message, 'error');
+    } finally {
+      setLoading(false);
+    }
+  };
+  // ------------------------------------------------------------------
+
   const filteredOrders = orders.filter(o => {
     const matchDate = filterDate ? o.order_date === filterDate : true;
     const matchSatdik = filterSatdik ? (o.satdik_id || '').toLowerCase().includes(filterSatdik.toLowerCase()) : true;
@@ -610,6 +648,25 @@ export default function PantryRekap() {
                               <span className="inline-flex items-center gap-1 px-3 py-1.5 bg-emerald-100 text-emerald-700 font-bold rounded-lg text-[10px] uppercase tracking-wider shadow-sm border border-emerald-200">
                                 ✅ {o.status}
                               </span>
+
+                              {/* TOMBOL BARU: UBAH EFISIENSI (Khusus KB/RA Prasmanan) */}
+                              {((o.satdik_id === 'Kelompok Bermain' || o.satdik_id === 'Raudhatul Athfal') &&
+                                o.serve_type?.toLowerCase().includes('prasmanan') &&
+                                !o.serve_type?.toLowerCase().includes('box') &&
+                                !o.serve_type?.toLowerCase().includes('kotak')
+                              ) && (
+                                <button
+                                  onClick={() => {
+                                    const currentEff = Math.round((o.porsi_masak / (o.total_netto || 1)) * 100);
+                                    setEditEffModal({ isOpen: true, orderId: o.id, rawTotal: o.total_netto, currentEff, satdik: o.satdik_id, className: o.class_name });
+                                    setNewEff(currentEff);
+                                  }}
+                                  className="px-3 py-1.5 bg-indigo-50 hover:bg-indigo-500 border border-indigo-200 text-indigo-600 hover:text-white font-bold text-[10px] uppercase tracking-wider rounded-lg transition-all shadow-sm flex items-center justify-center gap-1 w-full"
+                                  title="Sesuaikan ulang persentase efisiensi khusus untuk kelas ini"
+                                >
+                                  ⚙️ Ubah Efisiensi
+                                </button>
+                              )}
                               
                               {/* TOMBOL BARU: BUKA KUNCI REVISI */}
                               <button 
@@ -649,6 +706,39 @@ export default function PantryRekap() {
            <h3 className="text-2xl font-bold mb-4 text-slate-800">Export Arsip Keuangan</h3>
            <p className="text-slate-500 mb-6 font-medium text-sm">Laporan Excel akan menyimpan rincian "Porsi Masak" yang dibekukan saat hari H.</p>
            <button onClick={handleExportExcel} className="bg-emerald-500 hover:bg-emerald-600 text-white px-8 py-4 rounded-2xl font-black shadow-lg shadow-emerald-500/30 transition-all active:scale-95">⬇️ Download Rekap (.xlsx)</button>
+        </div>
+      )}
+
+      {/* --- MODAL SESUAIKAN EFISIENSI --- */}
+      {editEffModal.isOpen && (
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center z-50 p-4 animate-fade-in">
+          <div className="bg-white rounded-[2rem] w-full max-w-sm overflow-hidden shadow-2xl border border-white/20 p-6">
+            <h3 className="text-xl font-black text-slate-800 mb-1 flex items-center gap-2"><span>⚙️</span> Sesuaikan Efisiensi</h3>
+            <p className="text-sm font-bold text-indigo-600 mb-4 uppercase tracking-wider">{editEffModal.satdik} - {editEffModal.className || 'Umum'}</p>
+
+            <div className="bg-slate-50 p-4 rounded-xl border border-slate-100 mb-6 text-center">
+                <p className="text-xs font-bold text-slate-500 mb-1">Total Hadir Asli (Siswa):</p>
+                <p className="text-3xl font-black text-slate-800">{editEffModal.rawTotal} <span className="text-sm font-bold text-slate-400">Porsi</span></p>
+            </div>
+
+            <label className="block text-xs font-extrabold text-slate-400 uppercase tracking-widest mb-2">Persentase Efisiensi Baru</label>
+            <div className="flex items-center gap-3 mb-6 bg-slate-50 px-4 py-3 border border-slate-200 rounded-xl focus-within:ring-2 focus-within:ring-indigo-500 transition">
+                <input
+                  type="number" min="1" max="100"
+                  value={newEff}
+                  onChange={(e) => setNewEff(e.target.value)}
+                  className="w-full bg-transparent font-black text-2xl text-indigo-700 outline-none text-center"
+                />
+                <span className="text-xl font-black text-slate-400">%</span>
+            </div>
+
+            <div className="flex gap-3">
+              <button onClick={() => setEditEffModal({ isOpen: false, orderId: null, rawTotal: 0, currentEff: 0, satdik: '', className: '' })} className="flex-1 py-3 bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold text-sm rounded-xl transition">Batal</button>
+              <button onClick={handleUpdateEfisiensi} disabled={loading} className="flex-1 py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm rounded-xl shadow-md shadow-indigo-600/30 transition active:scale-95">
+                {loading ? 'Menyimpan...' : 'Simpan Perubahan'}
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
