@@ -48,7 +48,8 @@ export default function KepegawaianDashboard() {
   const totalStaff = (parseInt(pegawaiMadrasah) || 0) + (parseInt(pegawaiTraining) || 0) + totalMagang;
 
   // --- STATE TAB 2: UPDATE KETIDAKHADIRAN HARIAN ---
-  const [filterDate, setFilterDate] = useState(minDate);
+  // Menggunakan tanggal HARI INI secara default, bukan pekan depan
+  const [filterDate, setFilterDate] = useState(new Date().toLocaleDateString('en-CA'));
   const [dailyData, setDailyData] = useState({ pegawai_izin: 0, pegawai_izin_notes: '' });
   const [todayProjected, setTodayProjected] = useState(0);
 
@@ -395,11 +396,10 @@ export default function KepegawaianDashboard() {
             </div>
 
             <div>
-              <label className="block text-[10px] font-extrabold text-slate-400 uppercase tracking-widest mb-2">Pilih Tanggal Absensi (Pekan Depan)</label>
+              <label className="block text-[10px] font-extrabold text-slate-400 uppercase tracking-widest mb-2">Tanggal Absensi / Ketidakhadiran</label>
               <input 
                 type="date" 
-                min={minDate} 
-                max={maxDate} 
+                // min={minDate} dan max={maxDate} dihapus agar bebas memilih hari ini atau kemarin
                 value={filterDate} 
                 onChange={(e) => setFilterDate(e.target.value)} 
                 className="w-full md:w-1/3 px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl outline-none focus:ring-2 focus:ring-teal-500/20 text-slate-800 font-bold" 
