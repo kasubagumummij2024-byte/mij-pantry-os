@@ -32,6 +32,12 @@ export default function ProtectedRoute({ children, allowedRoles }) {
   if (profile.role === 'logistik' && location.pathname.startsWith('/pantry')) {
     return children;
   }
+
+  // 3. 🌟 JALUR VVIP KASUBAG UMUM (NIP: 20120501115)
+  // Gunakan String() agar kebal tipe angka/string & .startsWith agar tidak sensitif trailing slash
+  if (String(profile?.nip) === '20120501115' && location.pathname.startsWith('/pantry/inventory')) {
+    return children;
+  }
   // ---------------------------------------------------------
 
   // Jika user SUDAH login, tapi ROLE-nya TIDAK ADA di daftar izin -> Cegat & Lempar!
@@ -42,6 +48,9 @@ export default function ProtectedRoute({ children, allowedRoles }) {
     if (profile.role === 'logistik') return <Navigate to="/logistik" replace />;
     if (profile.role === 'kepegawaian') return <Navigate to="/kepegawaian" replace />;
     if (profile.role === 'satdik') return <Navigate to="/wakasis" replace />;
+    
+    // 👇 Tambahkan baris ini agar jika nyasar, pramubakti dikembalikan ke portalnya
+    if (profile.role === 'pramubakti') return <Navigate to="/pramubakti" replace />; 
     
     // Jika role tidak dikenali, lempar ke depan
     return <Navigate to="/" replace />; 

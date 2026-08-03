@@ -14,7 +14,8 @@ export const useProfile = () => {
           setIsAuthenticated(true);
           const { data, error } = await supabase
             .from('profiles')
-            .select('full_name, role, satdik_id')
+            .select('*') 
+            // atau jika spesifik: .select('id, full_name, role, satdik_id, nip')
             .eq('id', session.user.id)
             .single();
           

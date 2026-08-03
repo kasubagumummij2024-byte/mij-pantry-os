@@ -42,22 +42,29 @@ export default function PantryLayout({ children, title }) {
           </div>
           
           <nav className="flex-1 px-4 space-y-1.5 overflow-y-auto mt-4">
-            <Link to="/pantry" className={getMenuClass('/pantry')}>
-              <span className="text-lg">🔥</span> Dapur Utama
-            </Link>
-            
-            <div className="pt-6 pb-2 px-4">
-              <p className="text-[10px] font-extrabold tracking-widest text-slate-400 uppercase">Manajemen Produksi</p>
-            </div>
-            <Link to="/pantry/rekap" className={getMenuClass('/pantry/rekap')}>
-              <span className="text-lg">📋</span> Rekap Harian
-            </Link>
-            <Link to="/pantry/vendor-order" className={getMenuClass('/pantry/vendor-order')}>
-              <span className="text-lg">📲</span> Kirim ke Vendor
-            </Link>
-            <Link to="/pantry/qc" className={getMenuClass('/pantry/qc')}>
-              <span className="text-lg">📦</span> QC Penerimaan
-            </Link>
+            {/* MENU INI HANYA MUNCUL UNTUK ORANG DAPUR ASLI & ADMIN */}
+            {(userProfile.role === 'pantry' || userProfile.role === 'admin') && (
+              <>
+                <Link to="/pantry" className={getMenuClass('/pantry')}>
+                  <span className="text-lg">🔥</span> Dapur Utama
+                </Link>
+                
+                <div className="pt-6 pb-2 px-4">
+                  <p className="text-[10px] font-extrabold tracking-widest text-slate-400 uppercase">Manajemen Produksi</p>
+                </div>
+                <Link to="/pantry/rekap" className={getMenuClass('/pantry/rekap')}>
+                  <span className="text-lg">📋</span> Rekap Harian
+                </Link>
+                <Link to="/pantry/vendor-order" className={getMenuClass('/pantry/vendor-order')}>
+                  <span className="text-lg">📲</span> Kirim ke Vendor
+                </Link>
+                <Link to="/pantry/qc" className={getMenuClass('/pantry/qc')}>
+                  <span className="text-lg">📦</span> QC Penerimaan
+                </Link>
+              </>
+            )}
+
+            {/* MANAJEMEN STOK SELALU MUNCUL KARENA DIAKSES OLEH DAPUR, ADMIN, DAN NIP VVIP */}
             <Link to="/pantry/inventory" className={getMenuClass('/pantry/inventory')}>
               <span className="text-lg">🧂</span> Manajemen Stok Dapur
             </Link>
