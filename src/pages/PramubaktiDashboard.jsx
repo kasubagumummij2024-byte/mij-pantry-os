@@ -18,18 +18,60 @@ export default function PramubaktiDashboard() {
   const [kitchenOutQty, setKitchenOutQty] = useState(1);
   const [kitchenLocation, setKitchenLocation] = useState('');
 
+  // === STATE VVIP (DASBOR EKSEKUSI DAPUR) ===
+  const [userNip, setUserNip] = useState('');
+  const [vvipData, setVvipData] = useState({
+    orders: [],
+    hrdNotes: '',
+    extraNotes: null
+  });
+
   useEffect(() => {
     fetchUser();
     fetchInventory();
   }, [activeTab]);
 
-  // Mengambil nama pramubakti yang sedang login untuk dicatat di riwayat
+  // Mengambil profil user
   const fetchUser = async () => {
     const { data: { user } } = await supabase.auth.getUser();
     if (user) {
-      // REVISI: Mengubah 'nama' menjadi 'full_name' agar sesuai dengan kolom di tabel profiles
-      const { data: profile } = await supabase.from('profiles').select('full_name').eq('id', user.id).single();
+      const { data: profile } = await supabase.from('profiles').select('full_name, nip').eq('id', user.id).single();
       if (profile?.full_name) setPramubaktiName(profile.full_name);
+      
+      const nip = String(profile?.nip || '');
+      setUserNip(nip);
+      
+      // Jika NIP cocok, tarik data Dasbor Eksekusi
+      if (nip === '20120501115') {
+        fetchVvipData();
+      }
+    }
+  };
+
+  // Fungsi khusus menarik rekap HARI INI untuk Dasbor VVIP
+  const fetchVvipData = async () => {
+    const today = new Date().toLocaleDateString('en-CA');
+
+    try {
+      // 🌟 REVISI MUTLAK: Gunakan select('*') agar kolom porsi_masak DIJAMIN ikut tertarik!
+      const { data: orderData } = await supabase
+        .from('orders')
+        .select('*') 
+        .eq('order_date', today);
+
+      const { data: dailyData } = await supabase
+        .from('daily_extras')
+        .select('*') // Sekalian gunakan bintang di sini agar sangat aman
+        .eq('record_date', today)
+        .maybeSingle();
+
+      setVvipData({
+        orders: orderData || [],
+        dailyExtras: dailyData || null
+      });
+
+    } catch (error) {
+      console.error("Gagal menarik data VVIP:", error);
     }
   };
 
@@ -152,7 +194,7 @@ export default function PramubaktiDashboard() {
     <PramubaktiLayout title="Layanan Operasional">
       
       {/* MENU TAB SWITCHER */}
-      <div className="flex bg-slate-100 p-1.5 rounded-2xl mb-8 shadow-inner max-w-2xl mx-auto">
+      <div className={`flex bg-slate-100 p-1.5 rounded-2xl mb-8 shadow-inner mx-auto ${userNip === '20120501115' ? 'max-w-4xl' : 'max-w-2xl'}`}>
         <button 
           onClick={() => setActiveTab('galon')}
           className={`flex-1 py-3 rounded-xl font-bold text-sm transition-all ${activeTab === 'galon' ? 'bg-white text-cyan-600 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
@@ -165,6 +207,16 @@ export default function PramubaktiDashboard() {
         >
           ☕ Ambil Dapur
         </button>
+        
+        {/* TAB VVIP KHUSUS KASUBAG UMUM */}
+        {userNip === '20120501115' && (
+          <button 
+            onClick={() => setActiveTab('vvip')}
+            className={`flex-1 py-3 rounded-xl font-bold text-sm transition-all ${activeTab === 'vvip' ? 'bg-indigo-600 text-white shadow-md shadow-indigo-500/30' : 'text-slate-500 hover:text-slate-700'}`}
+          >
+            📊 Dasbor Eksekusi
+          </button>
+        )}
       </div>
 
       {/* =========================================
@@ -281,6 +333,124 @@ export default function PramubaktiDashboard() {
               </button>
 
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* =========================================
+          KONTEN TAB 3: DASBOR EKSEKUSI (VVIP)
+          ========================================= */}
+      {activeTab === 'vvip' && userNip === '20120501115' && (
+        // REVISI TOTAL: Trik Breakout! Memaksa lebar 98% dari layar monitor (menembus batas Layout)
+        <div className="animate-fade-in relative left-1/2 -translate-x-1/2 w-[96vw] xl:w-[98vw] pb-12">
+          
+          <div className="bg-indigo-50 border border-indigo-100 p-6 md:p-8 rounded-[2rem] shadow-sm w-full">
+            <h2 className="text-xl font-black text-indigo-900 flex items-center gap-2 mb-1">
+              <span>🎯</span> Ringkasan Operasional Hari Ini
+            </h2>
+            <p className="text-sm font-medium text-indigo-600 mb-8">Tanggal: {new Date().toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</p>
+
+            {/* --- GRID 3 KOLOM SEJAJAR --- */}
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 xl:gap-8 items-start w-full">
+              
+              {/* KOLOM 1: BEBAN MASAK DAPUR */}
+              <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-100 h-full flex flex-col">
+                <h3 className="text-xs font-extrabold text-slate-400 uppercase tracking-widest mb-4 border-b border-slate-100 pb-3 flex items-center gap-2">
+                  <span>🍳</span> 1. Beban Masak Dapur
+                </h3>
+                
+                <div className="flex flex-col gap-3 flex-1">
+                  {['Kelompok Bermain', 'Raudhatul Athfal', 'Madrasah Ibtidaiyah', 'Madrasah Tsanawiyah', 'Madrasah Aliyah', 'KEPEGAWAIAN'].map(satdik => {
+                    const unitOrders = vvipData.orders.filter(o => o.satdik_id === satdik);
+                    if (unitOrders.length === 0) return null;
+
+                    // 1. Asli Wakasis (dari kolom total_netto)
+                    const totalAsli = unitOrders.reduce((sum, o) => sum + (Number(o.total_netto) || 0), 0);
+                    
+                    // 2. Efisiensi Vendor (dari kolom porsi_masak)
+                    const totalEfisiensi = unitOrders.reduce((sum, o) => {
+                      // Validasi ketat: jika porsi_masak ada di database (termasuk jika nilainya 0), gunakan angka itu.
+                      // Jika benar-benar kosong/null, baru gunakan total_netto.
+                      const nilaiMasak = (o.porsi_masak !== null && o.porsi_masak !== undefined) 
+                                         ? Number(o.porsi_masak) 
+                                         : Number(o.total_netto || 0);
+                      return sum + nilaiMasak;
+                    }, 0);
+                    
+                    // Detektor untuk menampilkan label Vendor
+                    const isEfisiensi = totalAsli !== totalEfisiensi || satdik === 'Kelompok Bermain' || satdik === 'Raudhatul Athfal';
+
+                    return (
+                      <div key={satdik} className="flex justify-between items-center p-4 rounded-xl bg-slate-50 border border-slate-100 hover:border-indigo-200 transition duration-300">
+                        <span className="text-sm font-bold text-slate-700 flex-1 pr-3 leading-tight">
+                          {satdik === 'KEPEGAWAIAN' ? 'HRD/Pegawai' : satdik}
+                        </span>
+                        <div className="text-right shrink-0 flex flex-col items-end justify-center">
+                          {/* ANGKA BESAR (SELALU TOTAL WAKASIS) */}
+                          <span className={`text-2xl font-black leading-none ${isEfisiensi ? 'text-amber-600' : 'text-slate-800'}`}>
+                            {totalAsli} <span className="text-[10px] font-bold opacity-70">Porsi</span>
+                          </span>
+                          
+                          {/* ANGKA KECIL (SELALU VENDOR) */}
+                          {isEfisiensi && (
+                            <div className="mt-1.5 bg-amber-100 px-2 py-0.5 rounded-md text-[10px] font-black text-amber-700 shadow-sm border border-amber-200">
+                              Vendor: {totalEfisiensi}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+
+                {vvipData.orders.length === 0 && (
+                  <p className="text-sm font-medium text-slate-400 italic">Belum ada data porsi hari ini.</p>
+                )}
+              </div>
+
+              {/* KOLOM 2: CATATAN HRD */}
+              <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-100 h-full flex flex-col">
+                <h3 className="text-xs font-extrabold text-slate-400 uppercase tracking-widest mb-4 border-b border-slate-100 pb-3 flex items-center gap-2">
+                  <span>👔</span> 2. Porsi Ditahan (HRD)
+                </h3>
+                
+                <div className="bg-rose-50 p-5 rounded-xl border border-rose-100 overflow-y-auto max-h-[60vh] flex-1 scrollbar-thin scrollbar-thumb-rose-200 scrollbar-track-transparent">
+                  <p className="text-sm font-bold text-rose-600 whitespace-pre-wrap leading-relaxed">
+                    {vvipData.dailyExtras?.pegawai_izin_notes || 'Tidak ada catatan izin terinput hari ini.'}
+                  </p>
+                </div>
+              </div>
+
+              {/* KOLOM 3: TAMU & ACARA */}
+              <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-100 h-full flex flex-col">
+                <h3 className="text-xs font-extrabold text-slate-400 uppercase tracking-widest mb-4 border-b border-slate-100 pb-3 flex items-center gap-2">
+                  <span>🤝</span> 3. Ekstra: Tamu & Rapat
+                </h3>
+                
+                {vvipData.dailyExtras ? (
+                  <div className="space-y-4 flex-1 flex flex-col">
+                    <div className="flex gap-3">
+                      <div className="flex-1 bg-cyan-50 border border-cyan-100 p-4 rounded-xl">
+                        <p className="text-[10px] font-extrabold text-cyan-600 uppercase mb-1 tracking-wider">Tamu VIP</p>
+                        <p className="text-3xl font-black text-cyan-800">{vvipData.dailyExtras.tamu || 0} <span className="text-xs font-bold">Orang</span></p>
+                      </div>
+                      <div className="flex-1 bg-emerald-50 border border-emerald-100 p-4 rounded-xl">
+                        <p className="text-[10px] font-extrabold text-emerald-600 uppercase mb-1 tracking-wider">Pekerja</p>
+                        <p className="text-3xl font-black text-emerald-800">{vvipData.dailyExtras.pekerja_lepas || 0} <span className="text-xs font-bold">Orang</span></p>
+                      </div>
+                    </div>
+                    
+                    <div className="bg-slate-50 p-4 rounded-xl border border-slate-100 overflow-y-auto max-h-[45vh] flex-1 scrollbar-thin scrollbar-thumb-slate-200 scrollbar-track-transparent">
+                      <p className="text-[10px] font-extrabold text-slate-400 uppercase mb-2 tracking-widest">Request Khusus (Snack/Kopi):</p>
+                      <p className="text-sm font-bold text-slate-700 whitespace-pre-wrap leading-relaxed">{vvipData.dailyExtras.snack_request || '-'}</p>
+                    </div>
+                  </div>
+                ) : (
+                  <p className="text-sm font-medium text-slate-400 italic">Tidak ada agenda ekstra terdaftar hari ini.</p>
+                )}
+              </div>
+
+            </div>
           </div>
         </div>
       )}
