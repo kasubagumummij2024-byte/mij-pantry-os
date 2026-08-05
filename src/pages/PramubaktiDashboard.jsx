@@ -19,7 +19,7 @@ export default function PramubaktiDashboard() {
   const [kitchenLocation, setKitchenLocation] = useState('');
 
   // === STATE VVIP (DASBOR EKSEKUSI DAPUR) ===
-  const [userNip, setUserNip] = useState('');
+  const [hasVvipAccess, setHasVvipAccess] = useState(false); // Ganti dari NIP menjadi status akses
   const [vvipData, setVvipData] = useState({
     orders: [],
     hrdNotes: '',
@@ -35,14 +35,16 @@ export default function PramubaktiDashboard() {
   const fetchUser = async () => {
     const { data: { user } } = await supabase.auth.getUser();
     if (user) {
-      const { data: profile } = await supabase.from('profiles').select('full_name, nip').eq('id', user.id).single();
+      // Tarik role dan satdik_id dari tabel profiles
+      const { data: profile } = await supabase.from('profiles').select('full_name, role, satdik_id').eq('id', user.id).single();
       if (profile?.full_name) setPramubaktiName(profile.full_name);
       
-      const nip = String(profile?.nip || '');
-      setUserNip(nip);
+      // Cek Hak Akses: Role harus 'pramubakti' DAN satdik_id harus 'pantry' (dibuat toLowerCase agar kebal huruf besar/kecil)
+      const isEligible = profile?.role === 'pramubakti' && profile?.satdik_id?.toLowerCase() === 'pantry';
+      setHasVvipAccess(isEligible);
       
-      // Jika NIP cocok, tarik data Dasbor Eksekusi
-      if (nip === '20120501115') {
+      // Jika sesuai kriteria, tarik data Dasbor Eksekusi
+      if (isEligible) {
         fetchVvipData();
       }
     }
@@ -194,7 +196,7 @@ export default function PramubaktiDashboard() {
     <PramubaktiLayout title="Layanan Operasional">
       
       {/* MENU TAB SWITCHER */}
-      <div className={`flex bg-slate-100 p-1.5 rounded-2xl mb-8 shadow-inner mx-auto ${userNip === '20120501115' ? 'max-w-4xl' : 'max-w-2xl'}`}>
+      <div className={`flex bg-slate-100 p-1.5 rounded-2xl mb-8 shadow-inner mx-auto ${hasVvipAccess ? 'max-w-4xl' : 'max-w-2xl'}`}>
         <button 
           onClick={() => setActiveTab('galon')}
           className={`flex-1 py-3 rounded-xl font-bold text-sm transition-all ${activeTab === 'galon' ? 'bg-white text-cyan-600 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
@@ -208,8 +210,8 @@ export default function PramubaktiDashboard() {
           ☕ Ambil Dapur
         </button>
         
-        {/* TAB VVIP KHUSUS KASUBAG UMUM */}
-        {userNip === '20120501115' && (
+        {/* TAB VVIP KHUSUS PRAMUBAKTI PANTRY */}
+        {hasVvipAccess && (
           <button 
             onClick={() => setActiveTab('vvip')}
             className={`flex-1 py-3 rounded-xl font-bold text-sm transition-all ${activeTab === 'vvip' ? 'bg-indigo-600 text-white shadow-md shadow-indigo-500/30' : 'text-slate-500 hover:text-slate-700'}`}
@@ -340,7 +342,7 @@ export default function PramubaktiDashboard() {
       {/* =========================================
           KONTEN TAB 3: DASBOR EKSEKUSI (VVIP)
           ========================================= */}
-      {activeTab === 'vvip' && userNip === '20120501115' && (
+      {activeTab === 'vvip' && hasVvipAccess && (
         // REVISI TOTAL: Trik Breakout! Memaksa lebar 98% dari layar monitor (menembus batas Layout)
         <div className="animate-fade-in relative left-1/2 -translate-x-1/2 w-[96vw] xl:w-[98vw] pb-12">
           
@@ -352,55 +354,82 @@ export default function PramubaktiDashboard() {
 
             {/* --- GRID 3 KOLOM SEJAJAR --- */}
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 xl:gap-8 items-start w-full">
-              
-              {/* KOLOM 1: BEBAN MASAK DAPUR */}
-              <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-100 h-full flex flex-col">
-                <h3 className="text-xs font-extrabold text-slate-400 uppercase tracking-widest mb-4 border-b border-slate-100 pb-3 flex items-center gap-2">
-                  <span>🍳</span> 1. Beban Masak Dapur
-                </h3>
-                
-                <div className="flex flex-col gap-3 flex-1">
-                  {['Kelompok Bermain', 'Raudhatul Athfal', 'Madrasah Ibtidaiyah', 'Madrasah Tsanawiyah', 'Madrasah Aliyah', 'KEPEGAWAIAN'].map(satdik => {
-                    const unitOrders = vvipData.orders.filter(o => o.satdik_id === satdik);
-                    if (unitOrders.length === 0) return null;
+                             
+                {/* KOLOM 1: BEBAN MASAK DAPUR */}
+                <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-100 h-full flex flex-col">
+                  <h3 className="text-xs font-extrabold text-slate-400 uppercase tracking-widest mb-4 border-b border-slate-100 pb-3 flex items-center gap-2">
+                    <span>🍳</span> 1. Beban Masak Dapur
+                  </h3>
+                  
+                  <div className="flex flex-col gap-3 flex-1">
+                    {['Kelompok Bermain', 'Raudhatul Athfal', 'Madrasah Ibtidaiyah', 'Madrasah Tsanawiyah', 'Madrasah Aliyah', 'KEPEGAWAIAN'].map(satdik => {
+                      const unitOrders = vvipData.orders.filter(o => o.satdik_id === satdik);
+                      if (unitOrders.length === 0) return null;
 
-                    // 1. Asli Wakasis (dari kolom total_netto)
-                    const totalAsli = unitOrders.reduce((sum, o) => sum + (Number(o.total_netto) || 0), 0);
-                    
-                    // 2. Efisiensi Vendor (dari kolom porsi_masak)
-                    const totalEfisiensi = unitOrders.reduce((sum, o) => {
-                      // Validasi ketat: jika porsi_masak ada di database (termasuk jika nilainya 0), gunakan angka itu.
-                      // Jika benar-benar kosong/null, baru gunakan total_netto.
-                      const nilaiMasak = (o.porsi_masak !== null && o.porsi_masak !== undefined) 
-                                         ? Number(o.porsi_masak) 
-                                         : Number(o.total_netto || 0);
-                      return sum + nilaiMasak;
-                    }, 0);
-                    
-                    // Detektor untuk menampilkan label Vendor
-                    const isEfisiensi = totalAsli !== totalEfisiensi || satdik === 'Kelompok Bermain' || satdik === 'Raudhatul Athfal';
+                      // --- LOGIKA BARU: KELOMPOKKAN DATA BERDASARKAN TIPE PENYAJIAN ---
+                      const groupedOrders = unitOrders.reduce((acc, o) => {
+                        let type = o.serve_type || 'Belum Ditentukan';
+                        if (type === 'Kotak (Box)') type = 'Box'; // Penyederhanaan Teks
+                        
+                        if (!acc[type]) acc[type] = [];
+                        acc[type].push(o);
+                        return acc;
+                      }, {});
+                      // ----------------------------------------------------------------
 
-                    return (
-                      <div key={satdik} className="flex justify-between items-center p-4 rounded-xl bg-slate-50 border border-slate-100 hover:border-indigo-200 transition duration-300">
-                        <span className="text-sm font-bold text-slate-700 flex-1 pr-3 leading-tight">
-                          {satdik === 'KEPEGAWAIAN' ? 'HRD/Pegawai' : satdik}
-                        </span>
-                        <div className="text-right shrink-0 flex flex-col items-end justify-center">
-                          {/* ANGKA BESAR (SELALU TOTAL WAKASIS) */}
-                          <span className={`text-2xl font-black leading-none ${isEfisiensi ? 'text-amber-600' : 'text-slate-800'}`}>
-                            {totalAsli} <span className="text-[10px] font-bold opacity-70">Porsi</span>
+                      return (
+                        <div key={satdik} className="flex flex-col p-3.5 rounded-xl bg-slate-50 border border-slate-100 hover:border-indigo-200 transition duration-300">
+                          
+                          {/* HEADER: NAMA SATDIK */}
+                          <span className="text-sm font-bold text-slate-700 leading-tight mb-2 pb-2 border-b border-slate-200/60">
+                            {satdik === 'KEPEGAWAIAN' ? 'HRD/Pegawai' : satdik}
                           </span>
                           
-                          {/* ANGKA KECIL (SELALU VENDOR) */}
-                          {isEfisiensi && (
-                            <div className="mt-1.5 bg-amber-100 px-2 py-0.5 rounded-md text-[10px] font-black text-amber-700 shadow-sm border border-amber-200">
-                              Vendor: {totalEfisiensi}
-                            </div>
-                          )}
+                          {/* RINCIAN: LOOPING BERDASARKAN TIPE PENYAJIAN YANG ADA */}
+                          <div className="flex flex-col gap-2.5">
+                            {Object.entries(groupedOrders).map(([type, orders]) => {
+                              // Hitung total hanya untuk tipe penyajian ini (Misal: Box saja, atau Prasmanan saja)
+                              const totalAsli = orders.reduce((sum, o) => sum + (Number(o.total_netto) || 0), 0);
+                              const totalEfisiensi = orders.reduce((sum, o) => {
+                                const nilaiMasak = (o.porsi_masak !== null && o.porsi_masak !== undefined) 
+                                                  ? Number(o.porsi_masak) 
+                                                  : Number(o.total_netto || 0);
+                                return sum + nilaiMasak;
+                              }, 0);
+                              
+                              const isEfisiensi = totalAsli !== totalEfisiensi || satdik === 'Kelompok Bermain' || satdik === 'Raudhatul Athfal';
+
+                              return (
+                                <div key={type} className="flex justify-between items-center">
+                                  {/* LABEL TIPE */}
+                                  <span className="text-[10px] font-extrabold text-indigo-500 uppercase tracking-wider flex items-center gap-1.5">
+                                    <span>🍽️</span> {type}
+                                  </span>
+                                  
+                                  {/* ANGKA PORSI UNTUK TIPE INI */}
+                                  <div className="text-right flex items-center gap-2">
+                                    <span className={`text-xl font-black leading-none ${isEfisiensi ? 'text-amber-600' : 'text-slate-800'}`}>
+                                      {totalAsli} <span className="text-[9px] font-bold opacity-70">Porsi</span>
+                                    </span>
+                                    
+                                    {isEfisiensi && (
+                                      <div className="bg-amber-100 px-1.5 py-0.5 rounded text-[9px] font-black text-amber-700 shadow-sm border border-amber-200">
+                                        Vendor: {totalEfisiensi}
+                                      </div>
+                                    )}
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+
                         </div>
-                      </div>
-                    )
-                  })}
+                      )
+                    })}
+
+                  {vvipData.orders.length === 0 && (
+                    <p className="text-sm font-medium text-slate-400 italic">Belum ada data porsi hari ini.</p>
+                  )}
                 </div>
 
                 {vvipData.orders.length === 0 && (
