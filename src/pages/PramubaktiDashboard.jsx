@@ -19,7 +19,12 @@ export default function PramubaktiDashboard() {
   const [kitchenLocation, setKitchenLocation] = useState('');
 
   // === STATE VVIP (DASBOR EKSEKUSI DAPUR) ===
-  const [hasVvipAccess, setHasVvipAccess] = useState(false); // Ganti dari NIP menjadi status akses
+  const [hasVvipAccess, setHasVvipAccess] = useState(false);
+  
+  // === STATE SISWA KATERING (UNIT) ===
+  const [hasSiswaAccess, setHasSiswaAccess] = useState(false);
+  const [userSatdik, setUserSatdik] = useState('');
+  const [siswaData, setSiswaData] = useState({});
   const [vvipData, setVvipData] = useState({
     orders: [],
     hrdNotes: '',
@@ -31,22 +36,59 @@ export default function PramubaktiDashboard() {
     fetchInventory();
   }, [activeTab]);
 
-  // Mengambil profil user
+  // Mengambil profil user & mendeteksi Hak Akses
   const fetchUser = async () => {
     const { data: { user } } = await supabase.auth.getUser();
     if (user) {
-      // Tarik role dan satdik_id dari tabel profiles
       const { data: profile } = await supabase.from('profiles').select('full_name, role, satdik_id').eq('id', user.id).single();
       if (profile?.full_name) setPramubaktiName(profile.full_name);
       
-      // Cek Hak Akses: Role harus 'pramubakti' DAN satdik_id harus 'pantry' (dibuat toLowerCase agar kebal huruf besar/kecil)
-      const isEligible = profile?.role === 'pramubakti' && profile?.satdik_id?.toLowerCase() === 'pantry';
-      setHasVvipAccess(isEligible);
+      const role = profile?.role;
+      const satdik = profile?.satdik_id || '';
       
-      // Jika sesuai kriteria, tarik data Dasbor Eksekusi
-      if (isEligible) {
-        fetchVvipData();
-      }
+      // 1. Cek VVIP (Khusus Pantry)
+      const isVvip = role === 'pramubakti' && satdik.toLowerCase() === 'pantry';
+      setHasVvipAccess(isVvip);
+      
+      // 2. Cek Akses Daftar Siswa (Khusus 5 Unit Sekolah)
+      const schoolUnits = ['Kelompok Bermain', 'Raudhatul Athfal', 'Madrasah Ibtidaiyah', 'Madrasah Tsanawiyah', 'Madrasah Aliyah'];
+      // Kita gunakan find() untuk mencocokkan secara case-insensitive agar lebih aman
+      const matchedUnit = schoolUnits.find(unit => unit.toLowerCase() === satdik.toLowerCase());
+      
+      const isSiswaAccess = role === 'pramubakti' && !!matchedUnit;
+      setHasSiswaAccess(isSiswaAccess);
+      setUserSatdik(matchedUnit || satdik);
+      
+      // Eksekusi penarikan data sesuai hak akses
+      if (isVvip) fetchVvipData();
+      if (isSiswaAccess) fetchSiswaData(matchedUnit || satdik);
+    }
+  };
+
+  // Fungsi Khusus Menarik Data Siswa per Unit
+  const fetchSiswaData = async (satdikName) => {
+    try {
+      const { data, error } = await supabase
+        .from('students')
+        .select('id, name, class_name')
+        .eq('satdik_id', satdikName)
+        .eq('is_catering_active', true) // Hanya yang ikut katering
+        .order('class_name', { ascending: true }) // Urutkan kelas dulu
+        .order('name', { ascending: true }); // Baru urutkan nama abjad
+        
+      if (error) throw error;
+      
+      // Kelompokkan data siswa berdasarkan nama kelasnya
+      const grouped = (data || []).reduce((acc, student) => {
+        const kls = student.class_name || 'Tanpa Kelas';
+        if (!acc[kls]) acc[kls] = [];
+        acc[kls].push(student);
+        return acc;
+      }, {});
+      
+      setSiswaData(grouped);
+    } catch (err) {
+      console.error("Gagal menarik data siswa:", err);
     }
   };
 
@@ -196,7 +238,7 @@ export default function PramubaktiDashboard() {
     <PramubaktiLayout title="Layanan Operasional">
       
       {/* MENU TAB SWITCHER */}
-      <div className={`flex bg-slate-100 p-1.5 rounded-2xl mb-8 shadow-inner mx-auto ${hasVvipAccess ? 'max-w-4xl' : 'max-w-2xl'}`}>
+      <div className={`flex bg-slate-100 p-1.5 rounded-2xl mb-8 shadow-inner mx-auto ${hasVvipAccess || hasSiswaAccess ? 'max-w-4xl' : 'max-w-2xl'}`}>
         <button 
           onClick={() => setActiveTab('galon')}
           className={`flex-1 py-3 rounded-xl font-bold text-sm transition-all ${activeTab === 'galon' ? 'bg-white text-cyan-600 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
@@ -217,6 +259,16 @@ export default function PramubaktiDashboard() {
             className={`flex-1 py-3 rounded-xl font-bold text-sm transition-all ${activeTab === 'vvip' ? 'bg-indigo-600 text-white shadow-md shadow-indigo-500/30' : 'text-slate-500 hover:text-slate-700'}`}
           >
             📊 Dasbor Eksekusi
+          </button>
+        )}
+
+        {/* TAB SISWA KHUSUS PRAMUBAKTI UNIT SEKOLAH */}
+        {hasSiswaAccess && (
+          <button 
+            onClick={() => setActiveTab('siswa')}
+            className={`flex-1 py-3 rounded-xl font-bold text-sm transition-all ${activeTab === 'siswa' ? 'bg-emerald-600 text-white shadow-md shadow-emerald-500/30' : 'text-slate-500 hover:text-slate-700'}`}
+          >
+            📋 Siswa Katering
           </button>
         )}
       </div>
@@ -480,6 +532,65 @@ export default function PramubaktiDashboard() {
               </div>
 
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* =========================================
+          KONTEN TAB 4: DAFTAR SISWA KATERING
+          ========================================= */}
+      {activeTab === 'siswa' && hasSiswaAccess && (
+        <div className="animate-fade-in w-full max-w-5xl mx-auto space-y-6 pb-12 px-2">
+          
+          <div className="bg-emerald-50 border border-emerald-100 p-6 md:p-8 rounded-[2rem] shadow-sm">
+            <div className="flex flex-col md:flex-row md:justify-between md:items-end gap-4 mb-8">
+              <div>
+                <h2 className="text-xl font-black text-emerald-900 flex items-center gap-2 mb-1">
+                  <span>📋</span> Daftar Siswa Ikut Katering
+                </h2>
+                <p className="text-sm font-medium text-emerald-600">Unit: {userSatdik}</p>
+              </div>
+              <div className="text-left md:text-right bg-white px-4 py-2 md:bg-transparent md:p-0 rounded-xl border border-emerald-100 md:border-none shadow-sm md:shadow-none">
+                <p className="text-[10px] font-bold text-emerald-500 uppercase tracking-widest mb-1">Total Aktif Hari Ini</p>
+                <p className="text-3xl font-black text-emerald-700">{Object.values(siswaData).flat().length} <span className="text-sm">Anak</span></p>
+              </div>
+            </div>
+
+            {Object.keys(siswaData).length === 0 ? (
+              <div className="bg-white p-8 rounded-2xl text-center border border-slate-100 shadow-sm">
+                <p className="text-slate-500 font-medium">Belum ada data siswa katering aktif untuk unit ini.</p>
+              </div>
+            ) : (
+              /* GRID MENU LIPAT (ACCORDION) PER KELAS */
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 items-start">
+                {Object.keys(siswaData).map((className) => (
+                  <details key={className} className="group bg-white rounded-2xl shadow-sm border border-slate-100 overflow-hidden [&_summary::-webkit-details-marker]:hidden">
+                    <summary className="p-4 cursor-pointer font-bold text-slate-700 flex justify-between items-center hover:bg-slate-50 transition-colors select-none">
+                      <span className="flex items-center gap-2">
+                        <span className="text-emerald-500">🏷️</span> Kelas {className}
+                      </span>
+                      <div className="flex items-center gap-3">
+                        <span className="bg-emerald-100 text-emerald-700 py-1 px-2.5 rounded-lg text-xs font-black">{siswaData[className].length} Anak</span>
+                        {/* Panah akan berputar otomatis saat di-klik (Tailwind magic) */}
+                        <span className="text-slate-400 group-open:-rotate-180 transition-transform duration-300">▼</span>
+                      </div>
+                    </summary>
+                    
+                    {/* DAFTAR NAMA SISWA */}
+                    <div className="p-4 border-t border-slate-50 bg-slate-50/50 max-h-64 overflow-y-auto scrollbar-thin scrollbar-thumb-emerald-200 scrollbar-track-transparent">
+                      <ul className="space-y-2.5">
+                        {siswaData[className].map((student, idx) => (
+                          <li key={student.id} className="text-xs font-bold text-slate-600 flex items-start gap-2 border-b border-slate-100/50 pb-2.5 last:border-0 last:pb-0">
+                            <span className="text-slate-400 font-black w-5 shrink-0">{idx + 1}.</span>
+                            <span className="leading-relaxed">{student.name}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  </details>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       )}
