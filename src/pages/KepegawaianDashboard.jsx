@@ -117,7 +117,10 @@ export default function KepegawaianDashboard() {
         setPegawaiTraining(0);
         setSiswaMagang({ KB: 0, RA: 0, MI: 0, MTs: 0, MA: 0 });
         setServeType('Box');
-        setSpecialRequest(''); // Reset catatan jadi kosong
+        
+        // --- REVISI: Beri nilai default jam 9 untuk pesanan baru Kepegawaian ---
+        setSpecialRequest('Kirim Jam 09.00 WIB'); 
+        // ----------------------------------------------------------------------
       }
     } catch (err) {
       console.error("Gagal memuat order tanggal:", err);

@@ -73,6 +73,34 @@ export default function WakasisOrder() {
     return getServeType(satdik, className);
   };
 
+  // --- FUNGSI BARU: PENENTU JAM PENGIRIMAN OTOMATIS ---
+  const getDefaultMenuRequest = (satdik, className) => {
+    const sName = (satdik || '').toLowerCase();
+    const cName = (className || '').trim();
+
+    // 1. KB & RA (Selalu 07.00)
+    if (sName.includes('kelompok bermain') || sName.includes('raudhatul athfal')) {
+      return "Kirim Jam 07.00 WIB";
+    } 
+    // 2. MI (Pemisah Kelas Rendah & Tinggi)
+    else if (sName.includes('madrasah ibtidaiyah')) {
+      // Regex ^[123] mendeteksi awalan 1, 2, atau 3
+      if (/^[123]/.test(cName)) {
+        return "Kirim Jam 07.00 WIB";
+      } 
+      // Regex ^[456] mendeteksi awalan 4, 5, atau 6
+      else if (/^[456]/.test(cName)) {
+        return "Kirim Jam 09.00 WIB";
+      }
+    } 
+    // 3. MTs & MA (Selalu 09.00)
+    else if (sName.includes('tsanawiyah') || sName.includes('aliyah')) {
+      return "Kirim Jam 09.00 WIB";
+    }
+    return "";
+  };
+  // ---------------------------------------------------
+
   const loadInitialData = async () => {
     setLoading(true);
     try {
@@ -99,6 +127,7 @@ export default function WakasisOrder() {
 
       setAllStudents(students || []);
 
+      // ... (kode sebelumnya) ...
       const classCounts = {};
       students.forEach(s => {
         const cName = s.class_name || 'Tanpa Kelas';
@@ -110,10 +139,12 @@ export default function WakasisOrder() {
         totalStudents: classCounts[cName],
         absentFasting: 0,
         serveType: getDefaultServeType(currentSatdik, cName),
-        menuRequest: '' 
+        // --- REVISI: Gunakan Fungsi Default Jam di Sini ---
+        menuRequest: getDefaultMenuRequest(currentSatdik, cName) 
       }));
 
       setClassOrders(initialOrders);
+      // ... (lanjutan kode) ...
     } catch (error) {
       alert("Gagal memuat data kelas: " + error.message);
     } finally {
@@ -147,7 +178,7 @@ export default function WakasisOrder() {
         const isEdit = window.confirm(`⚠️ Peringatan!\n\nAnda sudah pernah mengirim pesanan untuk tanggal ${formatTanggalIndo(selectedDate)}.\n\nApakah Anda ingin memuat ulang data tersebut untuk DIEDIT?`);
         
         if (isEdit) {
-          // Timpa data form dengan data dari database
+          // Di dalam blok handleDateChange, tepatnya di blok `if (isEdit)`
           const updatedClassOrders = classOrders.map(cls => {
             const existing = existingOrders.find(o => o.class_name === cls.className);
             if (existing) {
@@ -159,7 +190,11 @@ export default function WakasisOrder() {
               };
             }
             return {
-              ...cls, absentFasting: 0, serveType: getDefaultServeType(satdikName, cls.className), menuRequest: ''
+              ...cls, 
+              absentFasting: 0, 
+              serveType: getDefaultServeType(satdikName, cls.className), 
+              // --- REVISI: Defaultkan jam jika kelas baru ---
+              menuRequest: getDefaultMenuRequest(satdikName, cls.className) 
             };
           });
           setClassOrders(updatedClassOrders);
@@ -179,13 +214,17 @@ export default function WakasisOrder() {
     }
   };
 
+  // Fungsi resetFormToDefault juga diubah
   const resetFormToDefault = () => {
     const resetOrders = classOrders.map(o => ({
-      ...o, absentFasting: 0, serveType: getDefaultServeType(satdikName, o.className), menuRequest: ''
+      ...o, 
+      absentFasting: 0, 
+      serveType: getDefaultServeType(satdikName, o.className), 
+      // --- REVISI: Kembalikan ke default jam ---
+      menuRequest: getDefaultMenuRequest(satdikName, o.className) 
     }));
     setClassOrders(resetOrders);
   };
-  // ---------------------------------------------
 
   const openStudentModal = (className) => {
     const studentsInClass = allStudents.filter(s => (s.class_name || 'Tanpa Kelas') === className);
