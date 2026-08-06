@@ -36,7 +36,7 @@ export default function PramubaktiDashboard() {
     fetchInventory();
   }, [activeTab]);
 
-  // Mengambil profil user & mendeteksi Hak Akses
+  // Mengambil profil user & mendeteksi Hak Akses Pramubakti Unit / Pantry
   const fetchUser = async () => {
     const { data: { user } } = await supabase.auth.getUser();
     if (user) {
@@ -45,37 +45,54 @@ export default function PramubaktiDashboard() {
       
       const role = profile?.role;
       const satdik = profile?.satdik_id || '';
+      const satdikLower = satdik.toLowerCase();
       
       // 1. Cek VVIP (Khusus Pantry)
-      const isVvip = role === 'pramubakti' && satdik.toLowerCase() === 'pantry';
+      const isVvip = role === 'pramubakti' && satdikLower === 'pantry';
       setHasVvipAccess(isVvip);
       
-      // 2. Cek Akses Daftar Siswa (Khusus 5 Unit Sekolah)
-      const schoolUnits = ['Kelompok Bermain', 'Raudhatul Athfal', 'Madrasah Ibtidaiyah', 'Madrasah Tsanawiyah', 'Madrasah Aliyah'];
-      // Kita gunakan find() untuk mencocokkan secara case-insensitive agar lebih aman
-      const matchedUnit = schoolUnits.find(unit => unit.toLowerCase() === satdik.toLowerCase());
+      // 2. Cek Akses Daftar Siswa (Mendukung unit tunggal ATAU unit gabungan KB & RA / PAUD)
+      const schoolUnits = [
+        'kelompok bermain', 
+        'raudhatul athfal', 
+        'madrasah ibtidaiyah', 
+        'madrasah tsanawiyah', 
+        'madrasah aliyah', 
+        'kb & ra', 
+        'paud'
+      ];
       
-      const isSiswaAccess = role === 'pramubakti' && !!matchedUnit;
+      const isMatchedUnit = schoolUnits.some(unit => satdikLower.includes(unit));
+      const isSiswaAccess = role === 'pramubakti' && isMatchedUnit;
+      
       setHasSiswaAccess(isSiswaAccess);
-      setUserSatdik(matchedUnit || satdik);
+      setUserSatdik(satdik);
       
       // Eksekusi penarikan data sesuai hak akses
       if (isVvip) fetchVvipData();
-      if (isSiswaAccess) fetchSiswaData(matchedUnit || satdik);
+      if (isSiswaAccess) fetchSiswaData(satdik);
     }
   };
 
-  // Fungsi Khusus Menarik Data Siswa per Unit
+  // Fungsi Khusus Menarik Data Siswa per Unit (Dengan Virtual Merge KB & RA)
   const fetchSiswaData = async (satdikName) => {
     try {
-      const { data, error } = await supabase
+      let query = supabase
         .from('students')
-        .select('id, name, class_name')
-        .eq('satdik_id', satdikName)
+        .select('id, name, class_name, satdik_id')
         .eq('is_catering_active', true) // Hanya yang ikut katering
         .order('class_name', { ascending: true }) // Urutkan kelas dulu
         .order('name', { ascending: true }); // Baru urutkan nama abjad
-        
+
+      // 🌟 TRIK VIRTUAL MERGE: Jika unit gabungan, tarik KB dan RA sekaligus
+      const sLower = (satdikName || '').toLowerCase();
+      if (sLower === 'kb & ra' || sLower === 'paud' || sLower.includes('kb & ra')) {
+        query = query.in('satdik_id', ['Kelompok Bermain', 'Raudhatul Athfal']);
+      } else {
+        query = query.eq('satdik_id', satdikName);
+      }
+
+      const { data, error } = await query;
       if (error) throw error;
       
       // Kelompokkan data siswa berdasarkan nama kelasnya

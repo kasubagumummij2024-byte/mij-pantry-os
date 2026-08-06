@@ -46,13 +46,22 @@ export default function WakasisDashboard() {
         }
 
         // 2. Tarik Siswa Aktif khusus Satdik Wakasis ini
-        const { data: studentsData } = await supabase
+        let studentQuery = supabase
           .from('students')
-          .select('nis, name, class_name, is_catering_active, academic_status')
-          .ilike('satdik_id', satdikId)
+          // 🌟 WAJIB: Tambahkan satdik_id agar sistem mengenali identitas asli anak
+          .select('nis, name, class_name, is_catering_active, academic_status, satdik_id') 
           .eq('academic_status', 'Aktif')
           .order('class_name', { ascending: true })
           .order('name', { ascending: true });
+
+        // Trik Virtual Merge
+        if (satdikId === 'KB & RA' || satdikId === 'PAUD') {
+          studentQuery = studentQuery.in('satdik_id', ['Kelompok Bermain', 'Raudhatul Athfal']);
+        } else {
+          studentQuery = studentQuery.ilike('satdik_id', satdikId);
+        }
+
+        const { data: studentsData } = await studentQuery;
 
         const totalAktif = studentsData?.length || 0;
         setTotalStudents(totalAktif);
@@ -70,15 +79,17 @@ export default function WakasisDashboard() {
 
         if (studentsData) {
           studentsData.forEach(s => {
-            const satdikLow = satdikId.toLowerCase();
+            // 🌟 KUNCI SUKSES: Gunakan satdik_id dari Masing-Masing Siswa, bukan dari profil Wakasis!
+            const studentSatdikLow = String(s.satdik_id || '').trim().toLowerCase();
             const kelas = String(s.class_name || '').trim();
             const kelasUpper = kelas.toUpperCase();
             const sNis = String(s.nis || '').trim().toLowerCase();
 
             let isMandatory = false;
-            if (satdikLow.includes('kelompok bermain') || satdikLow.includes('raudhatul athfal')) {
+            // Gunakan identitas asli siswa untuk menentukan wajib katering
+            if (studentSatdikLow.includes('kelompok bermain') || studentSatdikLow.includes('raudhatul athfal')) {
               isMandatory = true;
-            } else if (satdikLow.includes('madrasah ibtidaiyah')) {
+            } else if (studentSatdikLow.includes('madrasah ibtidaiyah')) {
               const match = kelasUpper.match(/\d+/);
               if (match && parseInt(match[0], 10) >= 1 && parseInt(match[0], 10) <= 3) {
                 isMandatory = true;
@@ -131,13 +142,21 @@ export default function WakasisDashboard() {
         setWeekRange(`${formatIndoShort(nextMonday)} s.d ${formatIndoShort(nextSaturday)}`);
 
         // 4. Tarik data pesanan pekan depan
-        const { data: orders } = await supabase
+        let orderQuery = supabase
           .from('orders')
           .select('*')
-          .ilike('satdik_id', satdikId)
           .gte('order_date', formatDate(nextMonday))
           .lte('order_date', formatDate(nextSaturday))
           .order('order_date', { ascending: true });
+
+        // Trik Virtual Merge
+        if (satdikId === 'KB & RA' || satdikId === 'PAUD') {
+          orderQuery = orderQuery.in('satdik_id', ['Kelompok Bermain', 'Raudhatul Athfal']);
+        } else {
+          orderQuery = orderQuery.ilike('satdik_id', satdikId);
+        }
+
+        const { data: orders } = await orderQuery;
 
         if (orders && orders.length > 0) {
           setOrderStatus('Telah Diajukan ✅');
@@ -180,11 +199,20 @@ export default function WakasisDashboard() {
   const handleDownloadUnitStudents = async () => {
     try {
       setLoading(true);
-      const { data: students, error } = await supabase
+      
+      let dlQuery = supabase
         .from('students')
         .select('*')
-        .ilike('satdik_id', satdikName)
         .order('class_name', { ascending: true });
+
+      // Trik Virtual Merge untuk Excel
+      if (satdikName === 'KB & RA' || satdikName === 'PAUD') {
+        dlQuery = dlQuery.in('satdik_id', ['Kelompok Bermain', 'Raudhatul Athfal']);
+      } else {
+        dlQuery = dlQuery.ilike('satdik_id', satdikName);
+      }
+
+      const { data: students, error } = await dlQuery;
 
       if (error) throw error;
       if (!students || students.length === 0) return alert("Tidak ada data siswa di unit ini.");

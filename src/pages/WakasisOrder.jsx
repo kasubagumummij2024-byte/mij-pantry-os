@@ -113,38 +113,49 @@ export default function WakasisOrder() {
         setSatdikName(currentSatdik || 'Semua Unit');
       }
 
-      // ==== BAGIAN INI YANG DIREVISI (TAMBAHKAN FILTER) ====
+      // ==== REVISI TOTAL: PENGAMBILAN DATA BERDASARKAN VIRTUAL MERGE ====
       let query = supabase.from('students')
-        .select('name, class_name')
-        .eq('is_catering_active', true)     // Hanya yang ikut katering
+        .select('name, class_name, satdik_id') // 🌟 Wajib tarik satdik_id asli siswa
+        .eq('is_catering_active', true)    // Hanya yang ikut katering
         .eq('academic_status', 'Aktif');    // Hanya yang masih berstatus siswa aktif
 
-      if (currentSatdik) query = query.eq('satdik_id', currentSatdik);
+      // Jika profil Wakasis adalah gabungan (KB & RA / PAUD), tarik kedua unit sekaligus!
+      const sLower = currentSatdik.toLowerCase();
+      if (sLower === 'kb & ra' || sLower === 'paud' || sLower.includes('kb & ra')) {
+        query = query.in('satdik_id', ['Kelompok Bermain', 'Raudhatul Athfal']);
+      } else if (currentSatdik) {
+        query = query.ilike('satdik_id', currentSatdik);
+      }
       
       const { data: students, error } = await query;
       if (error) throw error;
-      // =====================================================
+      // =================================================================
 
       setAllStudents(students || []);
 
-      // ... (kode sebelumnya) ...
       const classCounts = {};
+      const classSatdikMap = {}; // Penampung satdik asli per kelas
+
       students.forEach(s => {
         const cName = s.class_name || 'Tanpa Kelas';
         classCounts[cName] = (classCounts[cName] || 0) + 1;
+        if (s.satdik_id) classSatdikMap[cName] = s.satdik_id;
       });
 
-      const initialOrders = Object.keys(classCounts).sort().map(cName => ({
-        className: cName,
-        totalStudents: classCounts[cName],
-        absentFasting: 0,
-        serveType: getDefaultServeType(currentSatdik, cName),
-        // --- REVISI: Gunakan Fungsi Default Jam di Sini ---
-        menuRequest: getDefaultMenuRequest(currentSatdik, cName) 
-      }));
+      const initialOrders = Object.keys(classCounts).sort().map(cName => {
+        const actualSatdik = classSatdikMap[cName] || currentSatdik;
+        
+        return {
+          className: cName,
+          actualSatdik: actualSatdik, // 🌟 Simpan satdik asli
+          totalStudents: classCounts[cName],
+          absentFasting: 0,
+          serveType: getDefaultServeType(actualSatdik, cName),
+          menuRequest: getDefaultMenuRequest(actualSatdik, cName) // Fitur Jam Otomatis tetap aktif!
+        };
+      });
 
       setClassOrders(initialOrders);
-      // ... (lanjutan kode) ...
     } catch (error) {
       alert("Gagal memuat data kelas: " + error.message);
     } finally {
@@ -164,12 +175,20 @@ export default function WakasisOrder() {
 
     setLoading(true);
     try {
-      // Cek apakah sudah ada pesanan di tanggal dan satdik ini
-      const { data: existingOrders, error } = await supabase
+      // 🌟 REVISI VIRTUAL MERGE: Cek pesanan berdasarkan satdik asli
+      let orderQuery = supabase
         .from('orders')
         .select('*')
-        .eq('order_date', selectedDate)
-        .eq('satdik_id', satdikName);
+        .eq('order_date', selectedDate);
+
+      const sLower = satdikName.toLowerCase();
+      if (sLower === 'kb & ra' || sLower === 'paud' || sLower.includes('kb & ra')) {
+        orderQuery = orderQuery.in('satdik_id', ['Kelompok Bermain', 'Raudhatul Athfal']);
+      } else {
+        orderQuery = orderQuery.ilike('satdik_id', satdikName);
+      }
+
+      const { data: existingOrders, error } = await orderQuery;
 
       if (error) throw error;
 
@@ -178,23 +197,22 @@ export default function WakasisOrder() {
         const isEdit = window.confirm(`⚠️ Peringatan!\n\nAnda sudah pernah mengirim pesanan untuk tanggal ${formatTanggalIndo(selectedDate)}.\n\nApakah Anda ingin memuat ulang data tersebut untuk DIEDIT?`);
         
         if (isEdit) {
-          // Di dalam blok handleDateChange, tepatnya di blok `if (isEdit)`
+          // Timpa data form dengan data dari database
           const updatedClassOrders = classOrders.map(cls => {
             const existing = existingOrders.find(o => o.class_name === cls.className);
             if (existing) {
               return {
                 ...cls,
                 absentFasting: cls.totalStudents - (existing.total_netto || 0),
-                serveType: existing.serve_type || getDefaultServeType(satdikName, cls.className),
+                serveType: existing.serve_type || getDefaultServeType(cls.actualSatdik, cls.className),
                 menuRequest: existing.special_request === 'Libur' ? '' : (existing.special_request || '') 
               };
             }
             return {
               ...cls, 
               absentFasting: 0, 
-              serveType: getDefaultServeType(satdikName, cls.className), 
-              // --- REVISI: Defaultkan jam jika kelas baru ---
-              menuRequest: getDefaultMenuRequest(satdikName, cls.className) 
+              serveType: getDefaultServeType(cls.actualSatdik, cls.className), 
+              menuRequest: getDefaultMenuRequest(cls.actualSatdik, cls.className) 
             };
           });
           setClassOrders(updatedClassOrders);
@@ -317,29 +335,34 @@ export default function WakasisOrder() {
     if (!profile) return alert("Data profil belum dimuat.");
     if (!orderDate) return alert("Pilih tanggal pesanan (Untuk Tanggal / Hari) terlebih dahulu!");
     
-    // 2. Format / Translate data dari frontend ke format database
-    const payloadData = classOrders.map(row => ({
-      class_name: row.className,
-      total_students: row.totalStudents,
-      total_netto: Math.max(0, row.totalStudents - row.absentFasting),
-      serve_type: row.serveType,
-      special_request: row.menuRequest
-    }));
-
-    // LOG untuk memastikan datanya sekarang berisi!
-    console.log("DEBUG - Target Date:", orderDate);
-    console.log("DEBUG - Order Data (Payload):", payloadData);
-
     setSubmitting(true);
     try {
-      const { error } = await supabase.rpc('update_wakasis_orders', {
-        p_satdik_id: profile.satdik_id,
-        p_target_date: orderDate, // <-- Menggunakan orderDate yang benar
-        p_new_orders: payloadData // <-- Mengirim data yang sudah diformat
-      });
+      // 2. Kumpulkan daftar satdik unik yang ada di layar saat ini (Misal: ['Kelompok Bermain', 'Raudhatul Athfal'])
+      const satdikAsliList = [...new Set(classOrders.map(row => row.actualSatdik))];
+
+      // 3. Format data sesuai tabel 'orders' di Supabase
+      const payloadData = classOrders.map(row => ({
+        satdik_id: row.actualSatdik, // 🌟 KUNCI SUKSES: Gunakan nama Satdik asli, bukan 'KB & RA'
+        class_name: row.className,
+        order_date: orderDate,
+        total_students: row.totalStudents,
+        total_netto: Math.max(0, row.totalStudents - row.absentFasting),
+        serve_type: row.serveType,
+        status: 'Menunggu', // Default status pesanan baru
+        special_request: row.menuRequest
+      }));
+
+      // 4. HAPUS pesanan lama di tanggal tersebut HANYA untuk satdik yang bersangkutan (Mencegah Double Order)
+      await supabase.from('orders')
+        .delete()
+        .in('satdik_id', satdikAsliList)
+        .eq('order_date', orderDate);
+
+      // 5. INSERT pesanan yang baru/diupdate
+      const { error } = await supabase.from('orders').insert(payloadData);
 
       if (error) throw error;
-      alert("Pesanan berhasil diperbarui!");
+      alert("Pesanan berhasil diperbarui dan dikirim ke Dapur!");
     } catch (err) {
       console.error("Gagal update:", err.message);
       alert("Error: " + err.message);
