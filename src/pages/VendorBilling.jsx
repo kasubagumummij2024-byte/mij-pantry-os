@@ -12,10 +12,45 @@ export default function VendorBilling() {
   const [billingData, setBillingData] = useState(null);
   const [penaltyAmount, setPenaltyAmount] = useState(0);
   const [invoiceStatus, setInvoiceStatus] = useState('');
+  const [isAuthorized, setIsAuthorized] = useState(false);
 
   useEffect(() => {
-    fetchVendors();
+    checkUserAccessAndFetch();
   }, []);
+
+  // 🌟 FUNGSI BARU: Verifikasi apakah user berhak akses halaman ini
+  const checkUserAccessAndFetch = async () => {
+    try {
+      const { data: { user } } = await supabase.auth.getUser();
+      if (!user) {
+        window.location.href = '/login';
+        return;
+      }
+
+      const { data: profile } = await supabase
+        .from('profiles')
+        .select('role, satdik_id')
+        .eq('id', user.id)
+        .single();
+
+      const role = profile?.role;
+      const satdik = profile?.satdik_id;
+
+      // Izinkan jika Admin ATAU Koordinator Pantry
+      const isAdmin = role === 'admin';
+      const isKoordinatorPantry = role === 'pantry' && satdik === 'Koordinator Pantry';
+
+      if (isAdmin || isKoordinatorPantry) {
+        setIsAuthorized(true);
+        fetchVendors();
+      } else {
+        alert("⚠️ Akses Dibatasi!\n\nHalaman ini hanya khusus untuk Admin dan Koordinator Pantry.");
+        window.location.href = '/'; // Lempar ke halaman utama/dashboard mereka
+      }
+    } catch (err) {
+      console.error("Gagal memverifikasi hak akses:", err);
+    }
+  };
 
   const fetchVendors = async () => {
     const { data } = await supabase.from('vendors').select('*');
@@ -38,7 +73,19 @@ export default function VendorBilling() {
     setLoading(true);
     try {
       const vendorData = vendors.find(v => v.id === selectedVendor);
-      
+
+      // 🌟 CEK APAKAH INVOICE DENGAN VENDOR & TANGGAL INI SUDAH PERNAH TERSIMPAN
+      const { data: existingInvoices, error: invError } = await supabase
+        .from('vendor_invoices')
+        .select('*')
+        .eq('vendor_id', selectedVendor)
+        .eq('start_date', startDate)
+        .eq('end_date', endDate)
+        .eq('status', 'Terkunci');
+
+      if (invError) throw invError;
+
+      // Ambil data orders harian seperti biasa untuk kalkulasi rincian
       const { data: orders, error } = await supabase
         .from('vendor_orders')
         .select('*')
@@ -59,8 +106,6 @@ export default function VendorBilling() {
       let totalBox = 0, totalPrasmanan = 0, totalDefect = 0;
       let validPegawai = 0, validRendah = 0, validTinggi = 0;
       let qcNotesList = [];
-      
-      // 🌟 WADAH BARU: Menyimpan rincian per tanggal
       let dailyDetails = {}; 
 
       orders.forEach(o => {
@@ -92,7 +137,6 @@ export default function VendorBilling() {
         validRendah += rendahValid;
         validTinggi += tinggiValid;
 
-        // 🌟 LOGIKA BARU: Kumpulkan data ke dalam tanggal masing-masing
         const tgl = o.order_date;
         if (!dailyDetails[tgl]) {
           dailyDetails[tgl] = { date: tgl, pegawai: 0, rendah: 0, tinggi: 0, defect: 0 };
@@ -116,8 +160,6 @@ export default function VendorBilling() {
       const subTinggi = validTinggi * priceTinggi;
       
       const subtotal = subPegawai + subRendah + subTinggi;
-
-      // 🌟 URUTKAN: Pastikan tanggal berurutan dari awal ke akhir
       const sortedDaily = Object.values(dailyDetails).sort((a, b) => new Date(a.date) - new Date(b.date));
 
       setBillingData({
@@ -131,10 +173,18 @@ export default function VendorBilling() {
         subPegawai, subRendah, subTinggi,
         subtotal,
         qcNotesList,
-        dailyDetails: sortedDaily // Menyisipkan data harian ke state
+        dailyDetails: sortedDaily
       });
-      setPenaltyAmount(0);
-      setInvoiceStatus('Draft');
+
+      // 🌟 JIKA SUDAH ADA DI DATABASE, KUNCI OTOMATIS & AMBIL STATUSNYA
+      if (existingInvoices && existingInvoices.length > 0) {
+        const savedInv = existingInvoices[0];
+        setPenaltyAmount(savedInv.penalty_amount || 0);
+        setInvoiceStatus('Terkunci'); // Langsung kunci agar tombol Simpan berubah menjadi Cetak!
+      } else {
+        setPenaltyAmount(0);
+        setInvoiceStatus('Draft'); // Jika belum ada, biarkan status Draft (bisa disimpan)
+      }
 
     } catch (error) {
       alert("Gagal menghitung tagihan: " + error.message);
@@ -245,6 +295,15 @@ export default function VendorBilling() {
   };
 
   const grandTotal = billingData ? billingData.subtotal - penaltyAmount : 0;
+
+  // 🌟 POSISI PERSIS: Letakkan di sini, tepat sebelum return utama halaman
+  if (!isAuthorized) {
+    return (
+      <div className="flex justify-center items-center h-screen bg-slate-50">
+        <p className="font-bold text-slate-500 animate-pulse text-sm">Memeriksa hak akses portal...</p>
+      </div>
+    );
+  }
 
   return (
     <AdminLayout title="Rekonsiliasi & Tagihan Vendor">

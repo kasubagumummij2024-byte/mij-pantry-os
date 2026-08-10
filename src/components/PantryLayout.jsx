@@ -68,6 +68,15 @@ export default function PantryLayout({ children, title }) {
             <Link to="/pantry/inventory" className={getMenuClass('/pantry/inventory')}>
               <span className="text-lg">🧂</span> Manajemen Stok Dapur
             </Link>
+            <div className="pt-6 pb-2 px-4">
+              <p className="text-[10px] font-extrabold tracking-widest text-slate-400 uppercase">Manajemen Keuangan</p>
+            </div>
+            <Link 
+              to="/admin/billing" 
+              className={getMenuClass('/admin/billing')} // Sesuaikan fungsi class aktifnya jika ada
+            >
+              <span className="text-xl">🧾</span> Tagihan & BAST
+            </Link>
           </nav>
           
           <div className="p-4 mt-auto space-y-2">

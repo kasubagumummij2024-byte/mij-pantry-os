@@ -38,6 +38,11 @@ export default function ProtectedRoute({ children, allowedRoles }) {
   if (String(profile?.nip) === '20120501115' && location.pathname.startsWith('/pantry/inventory')) {
     return children;
   }
+
+  // 4. 🌟 IZINKAN ROLE 'pantry' (KOORDINATOR PANTRY) MENGAKSES AREA BILLING (/admin/billing)
+  if (profile.role === 'pantry' && location.pathname.startsWith('/admin/billing')) {
+    return children;
+  }
   // ---------------------------------------------------------
 
   // Jika user SUDAH login, tapi ROLE-nya TIDAK ADA di daftar izin -> Cegat & Lempar!

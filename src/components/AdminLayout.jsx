@@ -47,57 +47,85 @@ export default function AdminLayout({ children, title }) {
           </div>
           
           <nav className="flex-1 px-4 space-y-1.5 overflow-y-auto">
-            <Link to="/admin" className={getMenuClass('/admin')}>
-              <span className="text-lg">✦</span> Dashboard Utama
-            </Link>
+            {/* 🌟 Dashboard Utama (Hanya untuk Admin) */}
+            {userProfile.role === 'admin' && (
+              <Link to="/admin" className={getMenuClass('/admin')}>
+                <span className="text-lg">✦</span> Dashboard Utama
+              </Link>
+            )}
             
-            <div className="pt-6 pb-2 px-4">
-              <p className="text-[10px] font-extrabold tracking-widest text-slate-400 uppercase">Data Master</p>
-            </div>
-            <Link to="/admin/users" className={getMenuClass('/admin/users')}>
-              <span className="text-lg">👥</span> Data Pegawai
-            </Link>
-            <Link to="/admin/students" className={getMenuClass('/admin/students')}>
-              <span className="text-lg">🎓</span> Data Siswa
-            </Link>
+            {/* 🌟 Data Master (Hanya untuk Admin) */}
+            {userProfile.role === 'admin' && (
+              <>
+                <div className="pt-6 pb-2 px-4">
+                  <p className="text-[10px] font-extrabold tracking-widest text-slate-400 uppercase">Data Master</p>
+                </div>
+                <Link to="/admin/users" className={getMenuClass('/admin/users')}>
+                  <span className="text-lg">👥</span> Data Pegawai
+                </Link>
+                <Link to="/admin/students" className={getMenuClass('/admin/students')}>
+                  <span className="text-lg">🎓</span> Data Siswa
+                </Link>
+              </>
+            )}
             
-            <div className="pt-6 pb-2 px-4">
-              <p className="text-[10px] font-extrabold tracking-widest text-slate-400 uppercase">Manajemen Vendor</p>
-            </div>
-            <Link to="/admin/vendors" className={getMenuClass('/admin/vendors')}>
-              <span className="text-lg">🏢</span> Database Vendor
-            </Link>
-            <Link to="/admin/mapping" className={getMenuClass('/admin/mapping')}>
-              <span className="text-lg">🔗</span> Routing (Mapping)
-            </Link>
-            {/* Gunakan tag <Link> atau <NavLink> dari react-router-dom sesuai standar kode sidebar kawan */}
-            <Link 
-              to="/admin/billing" 
-              className="flex items-center gap-3 px-4 py-3 rounded-xl text-slate-400 hover:bg-slate-800 hover:text-white transition-all font-bold text-sm"
-            >
-              <span className="text-xl">🧾</span>
-              Tagihan & BAST
-            </Link>
+            {/* 🌟 Manajemen Vendor (Database & Routing Hanya untuk Admin) */}
+            {userProfile.role === 'admin' && (
+              <>
+                <div className="pt-6 pb-2 px-4">
+                  <p className="text-[10px] font-extrabold tracking-widest text-slate-400 uppercase">Manajemen Vendor</p>
+                </div>
+                <Link to="/admin/vendors" className={getMenuClass('/admin/vendors')}>
+                  <span className="text-lg">🏢</span> Database Vendor
+                </Link>
+                <Link to="/admin/mapping" className={getMenuClass('/admin/mapping')}>
+                  <span className="text-lg">🔗</span> Routing (Mapping)
+                </Link>
+              </>
+            )}
 
-            <div className="pt-6 pb-2 px-4">
-              <p className="text-[10px] font-extrabold tracking-widest text-slate-400 uppercase">Operasional Ekstra</p>
-            </div>
-            <Link to="/admin/extras" className={getMenuClass('/admin/extras')}>
-              <span className="text-lg">☕</span> Tamu & Acara
-            </Link>
-            <Link to="/admin/komplain" className="block py-2.5 px-4 rounded-xl text-slate-600 hover:bg-blue-50 hover:text-blue-600 font-bold text-sm transition">
-              📢 Pusat Komplain
-            </Link>
+            {/* 🌟 Menu Tagihan & BAST (Tampil untuk Admin & Koordinator Pantry) */}
+            { (userProfile.role === 'admin' || (userProfile.role === 'pantry' && userProfile.satdik_id === 'Koordinator Pantry')) && (
+              <>
+                {userProfile.role === 'pantry' && (
+                  <div className="pt-6 pb-2 px-4">
+                    <p className="text-[10px] font-extrabold tracking-widest text-slate-400 uppercase">Menu Keuangan</p>
+                  </div>
+                )}
+                <Link 
+                  to="/admin/billing" 
+                  className={getMenuClass('/admin/billing')}
+                >
+                  <span className="text-xl">🧾</span>
+                  Tagihan & BAST
+                </Link>
+              </>
+            )}
 
-            <div className="pt-6 pb-2 px-4">
-              <p className="text-[10px] font-extrabold tracking-widest text-slate-400 uppercase">Analitik & Rekap</p>
-            </div>
-            <Link to="/admin/laporan" className={getMenuClass('/admin/laporan')}>
-              <span className="text-lg">📊</span> Cetak Laporan
-            </Link>
-            <Link to="/admin/audit" className={getMenuClass('/admin/audit')}>
-              <span className="text-lg">🕵️‍♂️</span> Audit Log Master
-            </Link>
+            {/* 🌟 Operasional Ekstra & Analitik (Hanya untuk Admin) */}
+            {userProfile.role === 'admin' && (
+              <>
+                <div className="pt-6 pb-2 px-4">
+                  <p className="text-[10px] font-extrabold tracking-widest text-slate-400 uppercase">Operasional Ekstra</p>
+                </div>
+                <Link to="/admin/extras" className={getMenuClass('/admin/extras')}>
+                  <span className="text-lg">☕</span> Tamu & Acara
+                </Link>
+                <Link to="/admin/komplain" className="block py-2.5 px-4 rounded-xl text-slate-600 hover:bg-blue-50 hover:text-blue-600 font-bold text-sm transition">
+                  📢 Pusat Komplain
+                </Link>
+
+                <div className="pt-6 pb-2 px-4">
+                  <p className="text-[10px] font-extrabold tracking-widest text-slate-400 uppercase">Analitik & Rekap</p>
+                </div>
+                <Link to="/admin/laporan" className={getMenuClass('/admin/laporan')}>
+                  <span className="text-lg">📊</span> Cetak Laporan
+                </Link>
+                <Link to="/admin/audit" className={getMenuClass('/admin/audit')}>
+                  <span className="text-lg">🕵️‍♂️</span> Audit Log Master
+                </Link>
+              </>
+            )}
           </nav>
           
           <div className="p-4 mt-auto space-y-2">
