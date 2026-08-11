@@ -14,6 +14,7 @@ export default function AnalitikDashboard() {
   const [trendData, setTrendData] = useState([]);
   const [pieData, setPieData] = useState([]);
   const [summary, setSummary] = useState({ total: 0, porsi: 0 });
+  const [vendorChartData, setVendorChartData] = useState([]); // 🌟 STATE BARU UNTUK VENDOR
 
   // Palet Warna Profesional ala Tableau
   const COLORS = ['#4f46e5', '#0ea5e9', '#10b981', '#f59e0b', '#f43f5e', '#8b5cf6'];
@@ -35,12 +36,17 @@ export default function AnalitikDashboard() {
       const startStr = startDate.toISOString().split('T')[0];
       const endStr = today.toISOString().split('T')[0];
 
-      // 2. Tarik Data Invoice / Order dari Supabase
-      // Asumsi: Kita menggunakan tabel vendor_invoices untuk total pengeluaran pasti.
-      // Jika butuh breakdown per kelas/satdik, kita tarik dari vendor_orders yang di-join atau diagregasi.
+      // 2. Tarik Data Vendor untuk Mapping Nama
+      const { data: vendorsList } = await supabase.from('vendors').select('id, brand');
+      const vendorDict = {};
+      if (vendorsList) {
+        vendorsList.forEach(v => vendorDict[v.id] = v.brand);
+      }
+
+      // 3. Tarik Data Order
       let query = supabase
         .from('vendor_orders')
-        .select('order_date, actual_box_qty, actual_prasmanan_qty, target_pegawai, target_rendah, target_tinggi')
+        .select('order_date, vendor_id, actual_box_qty, actual_prasmanan_qty, target_pegawai, target_rendah, target_tinggi')
         .eq('qc_status', 'Selesai')
         .gte('order_date', startStr)
         .lte('order_date', endStr);
@@ -48,23 +54,24 @@ export default function AnalitikDashboard() {
       const { data: orders, error } = await query;
       if (error) throw error;
 
-      // Harga Asumsi (Atau tarik dari tabel vendors jika dinamis)
       const hargaPegawai = 16000;
       const hargaRendah = 13000;
       const hargaTinggi = 15000;
 
-      // 3. Olah Data untuk Grafik (Agregasi)
       let dailyMap = {};
       let satdikMap = {
         'Pegawai (Pusat/Umum)': 0,
         'Kelas Rendah (KB, RA, MI 1-3)': 0,
         'Kelas Tinggi (MI 4-6, MTs, MA)': 0
       };
+      let vendorExpenseMap = {}; // 🌟 WADAH BARU UNTUK VENDOR
+      
       let totalPengeluaran = 0;
       let totalPorsi = 0;
 
       (orders || []).forEach(o => {
         const tgl = o.order_date;
+        const vId = o.vendor_id;
         const porsiPegawai = o.target_pegawai || 0;
         const porsiRendah = o.target_rendah || 0;
         const porsiTinggi = o.target_tinggi || 0;
@@ -76,7 +83,6 @@ export default function AnalitikDashboard() {
         const harianTotalRp = rpPegawai + rpRendah + rpTinggi;
         const harianTotalPorsi = porsiPegawai + porsiRendah + porsiTinggi;
 
-        // Filter Satdik Logic
         let isValid = false;
         if (filterSatdik === 'Semua Unit') isValid = true;
         if (filterSatdik === 'Pegawai' && porsiPegawai > 0) isValid = true;
@@ -96,18 +102,28 @@ export default function AnalitikDashboard() {
           }
           dailyMap[tgl].Pengeluaran += harianTotalRp;
           dailyMap[tgl].Porsi += harianTotalPorsi;
+
+          // 🌟 AGREGASI PENGELUARAN PER VENDOR
+          if (!vendorExpenseMap[vId]) vendorExpenseMap[vId] = 0;
+          vendorExpenseMap[vId] += harianTotalRp;
         }
       });
 
-      // Format data untuk Recharts
       const trendArray = Object.values(dailyMap).sort((a, b) => new Date(a.tanggal) - new Date(b.tanggal));
       
       const pieArray = Object.keys(satdikMap)
         .filter(key => satdikMap[key] > 0)
         .map(key => ({ name: key, value: satdikMap[key] }));
 
+      // 🌟 FORMAT DATA VENDOR UNTUK GRAFIK (Diurutkan dari terbesar ke terkecil)
+      const vendorArray = Object.keys(vendorExpenseMap).map(key => ({
+        name: vendorDict[key] || 'Vendor Tidak Dikenal',
+        Pengeluaran: vendorExpenseMap[key]
+      })).sort((a, b) => b.Pengeluaran - a.Pengeluaran);
+
       setTrendData(trendArray);
       setPieData(pieArray);
+      setVendorChartData(vendorArray); // 🌟 SET STATE VENDOR
       setSummary({ total: totalPengeluaran, porsi: totalPorsi });
 
     } catch (err) {
@@ -252,6 +268,34 @@ export default function AnalitikDashboard() {
               ))}
             </div>
           </div>
+
+          {/* 🌟 CHART 3: DISTRIBUSI PEMBAYARAN PER VENDOR (BAR CHART) */}
+          {!loading && vendorChartData.length > 0 && (
+            <div className="xl:col-span-3 bg-white p-8 rounded-[2rem] shadow-sm border border-slate-100 mt-2">
+              <div className="flex justify-between items-center mb-6">
+                <h3 className="text-lg font-bold text-slate-800 flex items-center gap-2">
+                  <span>🏢</span> Rekapitulasi Pembayaran per Vendor (Omzet Katering)
+                </h3>
+                <span className="text-xs font-bold text-slate-400 bg-slate-100 px-3 py-1 rounded-lg">Basis Data Sponsorship</span>
+              </div>
+              
+              <div className="h-[350px] w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={vendorChartData} layout="vertical" margin={{ top: 0, right: 30, left: 40, bottom: 0 }}>
+                    <CartesianGrid strokeDasharray="3 3" horizontal={true} vertical={false} stroke="#e2e8f0" />
+                    <XAxis type="number" tickFormatter={(val) => `Rp${val/1000000}Jt`} axisLine={false} tickLine={false} tick={{fill: '#64748b', fontSize: 12}} />
+                    <YAxis type="category" dataKey="name" axisLine={false} tickLine={false} tick={{fill: '#475569', fontSize: 13, fontWeight: 'bold'}} width={150} />
+                    <Tooltip cursor={{fill: '#f8fafc'}} content={<CustomTooltip />} />
+                    <Bar dataKey="Pengeluaran" fill="#10b981" radius={[0, 8, 8, 0]} barSize={32}>
+                      {vendorChartData.map((entry, index) => (
+                        <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
+                      ))}
+                    </Bar>
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            </div>
+          )}
 
         </div>
       )}
