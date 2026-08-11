@@ -6,7 +6,7 @@ import {
   PieChart, Pie, Cell, AreaChart, Area
 } from 'recharts';
 
-export default function LaporanDashboard() {
+export default function AnalitikDashboard() {
   const [loading, setLoading] = useState(true);
   const [timeRange, setTimeRange] = useState('bulan'); // 'minggu', 'bulan', 'tahun'
   const [filterSatdik, setFilterSatdik] = useState('Semua Unit');
