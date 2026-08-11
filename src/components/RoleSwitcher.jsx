@@ -32,11 +32,12 @@ export default function RoleSwitcher() {
 
   // Daftar seluruh portal beserta izin role yang bisa mengaksesnya
   const allPortals = [
-    { name: 'Dapur Utama (Pantry)', path: '/pantry', icon: '🍳', roles: ['admin', 'pantry', 'logistik'] }, // <--- TAMBAHKAN 'logistik' DI SINI
+    { name: 'Portal Admin (Pusat)', path: '/admin', icon: '✦', roles: ['admin'] }, // 🌟 TAMBAHAN BARU DI SINI
+    { name: 'Dapur Utama (Pantry)', path: '/pantry', icon: '🍳', roles: ['admin', 'pantry', 'logistik'] }, 
     { name: 'Logistik Aset', path: '/logistik', icon: '📦', roles: ['admin', 'logistik'] },
     { name: 'Kepegawaian', path: '/kepegawaian', icon: '👔', roles: ['admin', 'kepegawaian'] },
     { name: 'Portal Satdik', path: '/wakasis', icon: '🏫', roles: ['admin', 'satdik'] },
-    { name: 'Pramubakti (Catat Logistik)', path: '/pramubakti', icon: '🏃', roles: ['all'] }, // <--- 'all' artinya BISA DIAKSES SEMUA 
+    { name: 'Pramubakti (Catat Logistik)', path: '/pramubakti', icon: '🏃', roles: ['all'] }, 
     { name: 'Billing', path: '/admin/billing', icon: '💰', roles: ['admin'] }
   ];
 

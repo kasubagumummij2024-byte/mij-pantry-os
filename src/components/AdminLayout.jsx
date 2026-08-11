@@ -118,6 +118,10 @@ export default function AdminLayout({ children, title }) {
                 <div className="pt-6 pb-2 px-4">
                   <p className="text-[10px] font-extrabold tracking-widest text-slate-400 uppercase">Analitik & Rekap</p>
                 </div>
+                {/* MENU BARU KITA */}
+                <Link to="/admin/analitik" className={getMenuClass('/admin/analitik')}>
+                  <span className="text-lg">📈</span> Dashboard Analitik
+                </Link>
                 <Link to="/admin/laporan" className={getMenuClass('/admin/laporan')}>
                   <span className="text-lg">📊</span> Cetak Laporan
                 </Link>

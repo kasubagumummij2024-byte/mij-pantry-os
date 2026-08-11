@@ -26,6 +26,8 @@ import WakasisComplaint from './pages/WakasisComplaint';
 import AdminComplaints from './pages/AdminComplaints';
 import ParentPortal from './pages/ParentPortal';
 import VendorBilling from './pages/VendorBilling';
+// 🌟 IMPORT HALAMAN ANALITIK BARU
+import AnalitikDashboard from './pages/AnalitikDashboard';
 
 export default function App() {
   return (
@@ -47,7 +49,9 @@ export default function App() {
         <Route path="/admin/vendors" element={<ProtectedRoute allowedRoles={['admin']}><VendorsManagement /></ProtectedRoute>} />
         <Route path="/admin/mapping" element={<ProtectedRoute allowedRoles={['admin']}><VendorMapping /></ProtectedRoute>} />
         <Route path="/admin/extras" element={<ProtectedRoute allowedRoles={['admin']}><AdminExtras/></ProtectedRoute>} />
+        {/* 🌟 TAMBAHKAN RUTE ANALITIK DI BAWAH RUTE LAPORAN (Bagian AREA ADMIN) */}
         <Route path="/admin/laporan" element={<ProtectedRoute allowedRoles={['admin']}><AdminLaporan /></ProtectedRoute>} />
+        <Route path="/admin/analitik" element={<ProtectedRoute allowedRoles={['admin']}><AnalitikDashboard /></ProtectedRoute>} />
         <Route path="/admin/audit" element={<ProtectedRoute allowedRoles={['admin']}><AdminAudit /></ProtectedRoute>} />
         <Route path="/admin/komplain" element={<ProtectedRoute allowedRoles={['admin']}><AdminComplaints /></ProtectedRoute>} />
 
