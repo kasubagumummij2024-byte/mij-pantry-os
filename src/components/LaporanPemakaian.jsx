@@ -13,6 +13,10 @@ export default function LaporanPemakaian() {
   const [selectedItemFilter, setSelectedItemFilter] = useState('');
   const [searchKeyword, setSearchKeyword] = useState('');
 
+  // 🌟 STATE PAGINATION
+  const [currentPage, setCurrentPage] = useState(1);
+  const ITEMS_PER_PAGE = 10;
+
   useEffect(() => {
     const formatLocal = (d) => {
       const yyyy = d.getFullYear();
@@ -31,7 +35,10 @@ export default function LaporanPemakaian() {
   }, []);
 
   useEffect(() => {
-    if (startDate && endDate) fetchLogs();
+    if (startDate && endDate) {
+      fetchLogs();
+      setCurrentPage(1); // Reset ke halaman 1 setiap tanggal berubah
+    }
   }, [startDate, endDate]);
 
   const fetchInventoryMaster = async () => {
@@ -58,17 +65,15 @@ export default function LaporanPemakaian() {
     }
   };
 
-  // Filter Data berdasarkan Dropdown Item & Search Bar bebas
+  // 1. Filter Data berdasarkan Dropdown Item & Search Bar bebas
   const filteredLogs = logs.filter(log => {
     const itemName = (log.kitchen_inventory?.name || log.item_name || '').toLowerCase();
     const actorName = (log.actor_name || '').toLowerCase();
     const notes = (log.notes || '').toLowerCase();
     const actionType = (log.action || log.type || '').toLowerCase();
 
-    // Filter Dropdown Item
     const matchItemDropdown = selectedItemFilter ? log.item_id === selectedItemFilter : true;
 
-    // Filter Search Bar (Mencari di nama barang, nama user/actor, notes, atau jenis aksi)
     const keyword = searchKeyword.toLowerCase();
     const matchSearch = keyword === '' || 
       itemName.includes(keyword) || 
@@ -79,6 +84,18 @@ export default function LaporanPemakaian() {
     return matchItemDropdown && matchSearch;
   });
 
+  // 🌟 2. LOGIKA PAGINATION: Potong hasil filter sesuai halaman aktif
+  const totalPages = Math.ceil(filteredLogs.length / ITEMS_PER_PAGE) || 1;
+  const paginatedLogs = filteredLogs.slice(
+    (currentPage - 1) * ITEMS_PER_PAGE, 
+    currentPage * ITEMS_PER_PAGE
+  );
+
+  // Reset pagination jika kata kunci/filter berubah
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [searchKeyword, selectedItemFilter]);
+
   const formatWaktu = (iso) => {
     const d = new Date(iso);
     return d.toLocaleString('id-ID', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
@@ -87,6 +104,7 @@ export default function LaporanPemakaian() {
   const handleDownload = () => {
     if (filteredLogs.length === 0) return alert("Tidak ada data yang sesuai untuk diekspor!");
     
+    // Pastikan ekspor tetap memakai semua data hasil filter, bukan cuma data halaman 1
     const dataExcel = filteredLogs.map((log, i) => {
       const isMasuk = log.action === 'Pasok' || log.type === 'IN';
       return {
@@ -130,7 +148,7 @@ export default function LaporanPemakaian() {
           <select 
             value={selectedItemFilter} 
             onChange={(e) => setSelectedItemFilter(e.target.value)}
-            className="w-full px-4 py-3 bg-white border border-slate-200 rounded-xl text-sm font-bold text-slate-700 outline-none focus:ring-2 focus:ring-slate-400"
+            className="w-full px-4 py-3 bg-white border border-slate-200 rounded-xl text-sm font-bold text-slate-700 outline-none focus:ring-2 focus:ring-slate-400 transition"
           >
             <option value="">-- Semua Jenis Barang --</option>
             {inventoryList.map(item => (
@@ -146,7 +164,7 @@ export default function LaporanPemakaian() {
             placeholder="Cari nama user, tujuan, atau barang..." 
             value={searchKeyword} 
             onChange={(e) => setSearchKeyword(e.target.value)}
-            className="w-full px-4 py-3 bg-white border border-slate-200 rounded-xl text-sm font-bold text-slate-700 outline-none focus:ring-2 focus:ring-slate-400"
+            className="w-full px-4 py-3 bg-white border border-slate-200 rounded-xl text-sm font-bold text-slate-700 outline-none focus:ring-2 focus:ring-slate-400 transition"
           />
         </div>
 
@@ -175,10 +193,11 @@ export default function LaporanPemakaian() {
           <tbody>
             {loading ? (
               <tr><td colSpan="5" className="text-center p-8 text-slate-400 font-medium text-sm">Menarik data transaksi logistik...</td></tr>
-            ) : filteredLogs.length === 0 ? (
+            ) : paginatedLogs.length === 0 ? (
               <tr><td colSpan="5" className="text-center p-8 text-slate-400 font-medium text-sm">Tidak ada catatan transaksi yang sesuai dengan filter.</td></tr>
             ) : (
-              filteredLogs.map(log => {
+              // 🌟 3. RENDER DATA YANG SUDAH DI-SLICE (paginatedLogs)
+              paginatedLogs.map(log => {
                 const isMasuk = log.action === 'Pasok' || log.type === 'IN';
                 return (
                   <tr key={log.id} className="hover:bg-slate-50/50 transition-colors border-b border-slate-50 group">
@@ -201,6 +220,32 @@ export default function LaporanPemakaian() {
           </tbody>
         </table>
       </div>
+
+      {/* 🌟 4. KONTROL TOMBOL PAGINATION */}
+      {totalPages > 1 && (
+        <div className="flex justify-between items-center mt-6 pt-4 border-t border-slate-100 px-2">
+          <span className="text-xs font-bold text-slate-400">
+            Halaman {currentPage} dari {totalPages}
+          </span>
+          <div className="flex gap-2">
+            <button 
+              onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
+              disabled={currentPage === 1}
+              className="px-4 py-2 bg-slate-50 border border-slate-200 text-slate-600 rounded-xl font-bold text-xs hover:bg-slate-100 disabled:opacity-50 transition"
+            >
+              ◀ Prev
+            </button>
+            <button 
+              onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
+              disabled={currentPage === totalPages}
+              className="px-4 py-2 bg-slate-50 border border-slate-200 text-slate-600 rounded-xl font-bold text-xs hover:bg-slate-100 disabled:opacity-50 transition"
+            >
+              Next ▶
+            </button>
+          </div>
+        </div>
+      )}
+
     </div>
   );
 }

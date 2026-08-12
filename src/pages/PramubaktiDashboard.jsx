@@ -136,22 +136,28 @@ export default function PramubaktiDashboard() {
     }
   };
 
-  // --- FUNGSI TARIK DATA (Disatukan ke tabel kitchen_inventory) ---
+  // --- FUNGSI TARIK DATA (DIPERKUAT & KEBAL NON-AKTIF UNTUK GALON) ---
   const fetchInventory = async () => {
     try {
-      const { data } = await supabase.from('kitchen_inventory').select('*').eq('is_active', true);
+      // 🌟 PERUBAHAN: Tarik semua data tanpa filter is_active di query awal
+      const { data } = await supabase.from('kitchen_inventory').select('*');
       
       if (data) {
-        // 1. Pisahkan Data Galon
-        const galon = data.find(i => (i.name || '').toLowerCase().includes('galon'));
+        // 1. Pisahkan Data Galon (KEBAL: Tetap ditarik meski is_active false)
+        const galon = data.find(i => {
+          const n = (i.name || '').toLowerCase();
+          return n.includes('galon') || n.includes('air mineral');
+        });
         setGalonData(galon || null);
 
-        // 2. Pisahkan Data Dapur (Selain galon, yang habis pakai, dan stok > 0)
-        const others = data.filter(i => 
-          !(i.name || '').toLowerCase().includes('galon') && 
-          i.item_type === 'Habis Pakai' && 
-          parseFloat(i.stock) > 0
-        ).sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+        // 2. Pisahkan Data Dapur (SYARAT KETAT: Wajib Aktif, Habis Pakai, Bukan Galon, Stok > 0)
+        const others = data.filter(i => {
+          const n = (i.name || '').toLowerCase();
+          return i.is_active === true && // Filter aktif dipindah ke sini
+                 !(n.includes('galon') || n.includes('air mineral')) && 
+                 i.item_type === 'Habis Pakai' && 
+                 parseFloat(i.stock) > 0;
+        }).sort((a, b) => (a.name || '').localeCompare(b.name || ''));
         
         setKitchenItems(others);
 

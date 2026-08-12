@@ -1,7 +1,6 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { supabase } from '../lib/supabase';
 import LogistikLayout from '../components/LogistikLayout';
-// 1. TAMBAHKAN IMPORT INI DI SINI
 import LaporanPemakaian from '../components/LaporanPemakaian'; 
 
 export default function LogistikDashboard() {
@@ -11,6 +10,12 @@ export default function LogistikDashboard() {
 
   const [actionModal, setActionModal] = useState({ isOpen: false, type: 'audit', data: null });
   const [inputQty, setInputQty] = useState('');
+
+  // 🌟 STATE BARU UNTUK FILTER, SEARCH & PAGINATION
+  const [searchPenyusutan, setSearchPenyusutan] = useState('');
+  const [filterKategori, setFilterKategori] = useState('Semua');
+  const [pagePenyusutan, setPagePenyusutan] = useState(1);
+  const ITEMS_PER_PAGE = 5; 
 
   useEffect(() => {
     fetchInventory();
@@ -42,12 +47,8 @@ export default function LogistikDashboard() {
       if (actionModal.type === 'purchase') {
         const newTotalReceived = (item.total_received || item.stock) + qty;
         const newStock = item.stock + qty;
-        updatePayload = {
-          total_received: newTotalReceived,
-          stock: newStock
-        };
+        updatePayload = { total_received: newTotalReceived, stock: newStock };
 
-        // AMBIL NAMA USER YANG SEDANG LOGIN UNTUK DITULIS DI TRANSAKSI MASUK
         const { data: { user } } = await supabase.auth.getUser();
         let actorName = 'Admin Logistik';
         if (user) {
@@ -55,23 +56,13 @@ export default function LogistikDashboard() {
           if (profile?.full_name) actorName = profile.full_name;
         }
 
-        // CATAT KE TABEL KITCHEN_TRANSACTIONS SEBAGAI PEMASOKAN (MASUK)
         await supabase.from('kitchen_transactions').insert([{
-          item_id: item.id,
-          item_name: item.name,
-          action: 'Pasok',
-          type: 'IN',
-          qty: qty,
-          actor_name: actorName,
-          notes: `Penambahan stok / pengadaan baru`,
-          status: 'Selesai'
+          item_id: item.id, item_name: item.name, action: 'Pasok', type: 'IN', qty: qty, actor_name: actorName, notes: `Penambahan stok / pengadaan baru`, status: 'Selesai'
         }]);
-
       } else {
         if (qty > (item.total_received || item.stock)) {
           if (!window.confirm("Peringatan! Jumlah stok terakhir yang Anda masukkan melebihi total riwayat pengadaan. Tetap lanjutkan?")) {
-            setSubmitting(false);
-            return;
+            setSubmitting(false); return;
           }
         }
         updatePayload = { stock: qty };
@@ -90,6 +81,27 @@ export default function LogistikDashboard() {
       setSubmitting(false);
     }
   };
+
+  // 🌟 LOGIKA MEMOIZATION: Filter, Search, Sort (Penyusutan)
+  const processedPenyusutan = useMemo(() => {
+    return inventory
+      .filter(item => {
+        const matchSearch = (item.name || '').toLowerCase().includes(searchPenyusutan.toLowerCase());
+        const matchCategory = filterKategori === 'Semua' || item.item_type === filterKategori;
+        return matchSearch && matchCategory;
+      })
+      .sort((a, b) => (a.stock || 0) - (b.stock || 0)); // Urutkan dari stok terendah
+  }, [inventory, searchPenyusutan, filterKategori]);
+
+  const totalPagePenyusutan = Math.ceil(processedPenyusutan.length / ITEMS_PER_PAGE) || 1;
+  const paginatedPenyusutan = processedPenyusutan.slice((pagePenyusutan - 1) * ITEMS_PER_PAGE, pagePenyusutan * ITEMS_PER_PAGE);
+
+  // 🌟 ALERT STOK MENIPIS & DATA GALON KHUSUS
+  const lowStockItems = processedPenyusutan.filter(item => item.stock <= 15);
+  const galonItem = inventory.find(i => {
+    const n = (i.name || '').toLowerCase();
+    return n.includes('galon') || n.includes('air mineral');
+  });
 
   const totalJenisBarang = inventory.length;
   const totalBarangHilangRusak = inventory.reduce((sum, item) => {
@@ -130,17 +142,81 @@ export default function LogistikDashboard() {
           </div>
         </div>
 
+        {/* 🌟 SHORTCUT KHUSUS LOGISTIK: KONTROL CEPAT AIR MINERAL GALON */}
+        {galonItem && (
+          <div className="bg-cyan-50 border border-cyan-200 p-6 md:p-8 rounded-[2rem] shadow-sm flex flex-col md:flex-row items-center justify-between gap-6 animate-fade-in">
+            <div className="flex items-center gap-5 w-full md:w-auto">
+              <div className="w-16 h-16 bg-white rounded-2xl flex items-center justify-center text-4xl shadow-sm border border-cyan-100">💧</div>
+              <div>
+                <h3 className="text-xl font-black text-cyan-900">{galonItem.name}</h3>
+                <p className="text-sm font-bold text-cyan-700 mt-1">Stok Aktual Fisik: <span className="text-2xl font-black text-cyan-700 ml-1">{galonItem.stock}</span> <span className="uppercase text-xs opacity-80">{galonItem.unit}</span></p>
+              </div>
+            </div>
+            <div className="flex gap-3 w-full md:w-auto">
+              <button onClick={() => setActionModal({ isOpen: true, type: 'purchase', data: galonItem })} className="flex-1 md:flex-none px-6 py-3.5 bg-white border border-cyan-200 hover:bg-cyan-100 text-cyan-700 font-bold rounded-xl transition active:scale-95">
+                ➕ Pasok Galon
+              </button>
+              <button onClick={() => setActionModal({ isOpen: true, type: 'audit', data: galonItem })} className="flex-1 md:flex-none px-6 py-3.5 bg-cyan-600 hover:bg-cyan-700 text-white font-bold rounded-xl shadow-lg shadow-cyan-600/30 transition active:scale-95">
+                ⚙️ Opname Galon
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* 🌟 ALERT BOX: STOK MENIPIS */}
+        {lowStockItems.length > 0 && (
+          <div className="bg-rose-50 border-l-4 border-rose-500 p-5 rounded-r-2xl shadow-sm flex items-start gap-4">
+            <span className="text-3xl animate-bounce">🚨</span>
+            <div>
+              <h3 className="text-rose-800 font-black text-lg">Peringatan: Stok Menipis!</h3>
+              <p className="text-rose-600 text-sm font-medium mb-2">Item berikut kritis dan membutuhkan pengadaan segera:</p>
+              <div className="flex flex-wrap gap-2 mt-2">
+                {lowStockItems.map((item, idx) => (
+                  <span key={idx} className="bg-white border border-rose-200 text-rose-700 text-xs font-bold px-3 py-1.5 rounded-lg shadow-sm">
+                    {item.name} <span className="text-rose-400 ml-1 font-black">Sisa: {item.stock}</span>
+                  </span>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* TABEL DATA INDUK UTAMA */}
         <div className="bg-white p-8 rounded-[2rem] shadow-sm border border-slate-100 animate-fade-in">
           <div className="flex justify-between items-center mb-6 border-b border-slate-100 pb-4">
             <div>
               <h3 className="text-xl font-bold text-slate-800 tracking-tight">Kalkulator Penyusutan Inventaris</h3>
-              <p className="text-xs text-slate-500 font-medium mt-1">Selisih antara Total Masuk Pengadaan dengan Hasil Opname Fisik Akhir.</p>
+              <p className="text-xs text-slate-500 font-medium mt-1">Selisih Total Masuk Pengadaan vs Hasil Opname Fisik.</p>
             </div>
             <button onClick={fetchInventory} className="text-sm font-bold text-blue-600 hover:underline">↻ Sinkronisasi Data</button>
           </div>
 
-          <div className="overflow-x-auto min-h-[300px]">
+          {/* 🌟 SEARCH & FILTER BAR */}
+          <div className="flex flex-col md:flex-row gap-4 mb-6 items-center justify-between">
+            <div className="w-full md:w-1/2 relative">
+              <span className="absolute left-4 top-3.5 text-slate-400">🔍</span>
+              <input 
+                type="text" 
+                placeholder="Cari nama barang..." 
+                value={searchPenyusutan}
+                onChange={(e) => { setSearchPenyusutan(e.target.value); setPagePenyusutan(1); }}
+                className="w-full pl-10 pr-4 py-3 bg-slate-50 border border-slate-200 rounded-xl outline-none text-sm font-bold text-slate-700 focus:ring-2 focus:ring-blue-500 transition-all"
+              />
+            </div>
+            <div className="w-full md:w-1/3">
+              <select 
+                value={filterKategori}
+                onChange={(e) => { setFilterKategori(e.target.value); setPagePenyusutan(1); }}
+                className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl outline-none text-sm font-bold text-slate-700 focus:ring-2 focus:ring-blue-500 transition-all"
+              >
+                <option value="Semua">Semua Kategori</option>
+                <option value="Habis Pakai">Bahan Habis Pakai</option>
+                <option value="Aset Peminjaman">Aset / Pinjaman</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="overflow-x-auto min-h-[350px]">
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr>
@@ -154,10 +230,10 @@ export default function LogistikDashboard() {
               <tbody>
                 {loading ? (
                   <tr><td colSpan="5" className="text-center p-8 text-slate-400 font-medium text-sm">Menghitung matriks logistik...</td></tr>
-                ) : inventory.length === 0 ? (
-                  <tr><td colSpan="5" className="text-center p-8 text-slate-400 font-medium text-sm">Belum ada item logistik terdaftar.</td></tr>
+                ) : paginatedPenyusutan.length === 0 ? (
+                  <tr><td colSpan="5" className="text-center p-8 text-slate-400 font-medium text-sm">Data tidak ditemukan.</td></tr>
                 ) : (
-                  inventory.map((item) => {
+                  paginatedPenyusutan.map((item) => {
                     const totalMasuk = item.total_received != null ? item.total_received : item.stock;
                     const terpakaiAtauHilang = totalMasuk - item.stock;
                     const displayHilang = Number(terpakaiAtauHilang.toFixed(2));
@@ -174,7 +250,7 @@ export default function LogistikDashboard() {
                           <span className="text-xs text-slate-400 ml-1 font-medium">{item.unit || ''}</span>
                         </td>
                         <td className="p-4 text-center">
-                          <span className="px-3 py-1.5 bg-slate-100 border border-slate-200 text-slate-700 font-black rounded-xl text-sm inline-flex items-center gap-1 shadow-sm">
+                          <span className={`px-3 py-1.5 border font-black rounded-xl text-sm inline-flex items-center gap-1 shadow-sm ${item.stock <= 15 ? 'bg-rose-50 text-rose-600 border-rose-200 animate-pulse' : 'bg-slate-100 text-slate-700 border-slate-200'}`}>
                             {item.stock} <span className="text-[10px] font-bold opacity-60 uppercase">{item.unit || ''}</span>
                           </span>
                         </td>
@@ -204,6 +280,31 @@ export default function LogistikDashboard() {
               </tbody>
             </table>
           </div>
+
+          {/* 🌟 KONTROL PAGINATION */}
+          {totalPagePenyusutan > 1 && (
+            <div className="flex justify-between items-center mt-6 pt-4 border-t border-slate-100 px-2">
+              <span className="text-xs font-bold text-slate-400">
+                Halaman {pagePenyusutan} dari {totalPagePenyusutan}
+              </span>
+              <div className="flex gap-2">
+                <button 
+                  onClick={() => setPagePenyusutan(p => Math.max(1, p - 1))}
+                  disabled={pagePenyusutan === 1}
+                  className="px-4 py-2 bg-slate-50 border border-slate-200 text-slate-600 rounded-xl font-bold text-xs hover:bg-slate-100 disabled:opacity-50 transition"
+                >
+                  ◀ Prev
+                </button>
+                <button 
+                  onClick={() => setPagePenyusutan(p => Math.min(totalPagePenyusutan, p + 1))}
+                  disabled={pagePenyusutan === totalPagePenyusutan}
+                  className="px-4 py-2 bg-slate-50 border border-slate-200 text-slate-600 rounded-xl font-bold text-xs hover:bg-slate-100 disabled:opacity-50 transition"
+                >
+                  Next ▶
+                </button>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* 2. TAMPILKAN KOMPONEN CCTV DI BAWAH TABEL INDUK */}

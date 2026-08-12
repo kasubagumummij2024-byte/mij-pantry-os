@@ -25,11 +25,24 @@ export default function PantryInventory() {
   // State Modal Pengembalian
   const [returnModal, setReturnModal] = useState({ isOpen: false, loanId: null, item: null, expectedQty: 0, returnedQty: '', notes: '' });
 
+  // Tambahkan state ini di bawah state loading
+  const [userRole, setUserRole] = useState('');
+
   useEffect(() => {
     fetchData();
     fetchLoans();
     fetchPramubakti();
+    checkUserRole(); // 🌟 Panggil fungsi baru ini
   }, []);
+
+  // 🌟 FUNGSI BARU: Ambil Role
+  const checkUserRole = async () => {
+    const { data: { user } } = await supabase.auth.getUser();
+    if (user) {
+      const { data } = await supabase.from('profiles').select('role').eq('id', user.id).single();
+      setUserRole(data?.role || '');
+    }
+  };
 
   const fetchData = async () => {
     setLoading(true);
@@ -52,6 +65,13 @@ export default function PantryInventory() {
     e.preventDefault();
     if(!newItem.name) return alert("Silakan isi Nama Barang!");
     if(!newItem.unit) return alert("Silakan isi Satuan Ukur!");
+
+    // 🌟 PROTEKSI MASTER DATA GALON
+    const nameLower = newItem.name.toLowerCase();
+    if ((nameLower.includes('galon') || nameLower.includes('air mineral')) && userRole !== 'logistik' && userRole !== 'admin') {
+      return alert("⚠️ Akses Ditolak!\n\nHanya role LOGISTIK yang berhak menambah master data Galon. Silakan gunakan fitur 'Ambil Galon' di portal Anda.");
+    }
+
     try {
       // Mengambil input stok awal, jika kosong jadikan 0
       const initialStock = parseFloat(newItem.stock) || 0; 
@@ -86,7 +106,15 @@ export default function PantryInventory() {
 
   const handleUpdateItem = async (e) => {
     e.preventDefault();
+
+    // 🌟 PROTEKSI EDIT MASTER DATA GALON
+    const editNameLower = editModal.name.toLowerCase();
+    if ((editNameLower.includes('galon') || editNameLower.includes('air mineral')) && userRole !== 'logistik' && userRole !== 'admin') {
+      return alert("⚠️ Akses Ditolak!\n\nHanya role LOGISTIK yang berhak mengedit data Galon.");
+    }
+
     try {
+      // ... (lanjutan kode update Kawan tetap sama) ...
       const updatedStock = parseFloat(editModal.stock) || 0;
 
       await supabase.from('kitchen_inventory').update({ 
