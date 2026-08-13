@@ -2,56 +2,95 @@ import { useState, useEffect } from 'react';
 import { supabase } from '../lib/supabase';
 import AdminLayout from '../components/AdminLayout';
 import { 
-  BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer,
+  BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
   PieChart, Pie, Cell, AreaChart, Area
 } from 'recharts';
 
 export default function AnalitikDashboard() {
   const [loading, setLoading] = useState(true);
-  const [timeRange, setTimeRange] = useState('bulan'); // 'minggu', 'bulan', 'tahun'
-  const [filterSatdik, setFilterSatdik] = useState('Semua Unit');
   
+  // State Filter
+  const [timeRange, setTimeRange] = useState('bulan');
+  const [customStartDate, setCustomStartDate] = useState('');
+  const [customEndDate, setCustomEndDate] = useState('');
+  const [filterSatdik, setFilterSatdik] = useState('Semua Unit');
+  const [filterMISub, setFilterMISub] = useState('Semua MI'); 
+
   const [trendData, setTrendData] = useState([]);
   const [pieData, setPieData] = useState([]);
   const [summary, setSummary] = useState({ total: 0, porsi: 0 });
-  const [vendorChartData, setVendorChartData] = useState([]); // 🌟 STATE BARU UNTUK VENDOR
+  const [vendorChartData, setVendorChartData] = useState([]); 
 
-  // Palet Warna Profesional ala Tableau
-  const COLORS = ['#4f46e5', '#0ea5e9', '#10b981', '#f59e0b', '#f43f5e', '#8b5cf6'];
+  const COLORS = ['#4f46e5', '#f59e0b', '#f43f5e', '#10b981', '#ec4899', '#0ea5e9', '#8b5cf6'];
 
   useEffect(() => {
+    if (timeRange === 'custom' && (!customStartDate || !customEndDate)) return;
     fetchAnalyticsData();
-  }, [timeRange, filterSatdik]);
+  }, [timeRange, filterSatdik, filterMISub, customStartDate, customEndDate]);
 
   const fetchAnalyticsData = async () => {
     setLoading(true);
     try {
-      // 1. Tentukan Rentang Waktu
       const today = new Date();
-      let startDate = new Date();
-      if (timeRange === 'minggu') startDate.setDate(today.getDate() - 7);
-      if (timeRange === 'bulan') startDate.setMonth(today.getMonth() - 1);
-      if (timeRange === 'tahun') startDate.setFullYear(today.getFullYear() - 1);
+      let startStr = '';
+      let endStr = today.toISOString().split('T')[0];
 
-      const startStr = startDate.toISOString().split('T')[0];
-      const endStr = today.toISOString().split('T')[0];
-
-      // 2. Tarik Data Vendor untuk Mapping Nama
-      const { data: vendorsList } = await supabase.from('vendors').select('id, brand');
-      const vendorDict = {};
-      if (vendorsList) {
-        vendorsList.forEach(v => vendorDict[v.id] = v.brand);
+      if (timeRange === 'minggu') {
+        const d = new Date(); d.setDate(today.getDate() - 7);
+        startStr = d.toISOString().split('T')[0];
+      } else if (timeRange === 'bulan') {
+        const d = new Date(); d.setMonth(today.getMonth() - 1);
+        startStr = d.toISOString().split('T')[0];
+      } else if (timeRange === 'tahun') {
+        const d = new Date(); d.setFullYear(today.getFullYear() - 1);
+        startStr = d.toISOString().split('T')[0];
+      } else if (timeRange === 'custom') {
+        startStr = customStartDate;
+        endStr = customEndDate;
+        if (new Date(startStr) > new Date(endStr)) {
+          alert("Peringatan: Tanggal Mulai tidak boleh lebih besar dari Tanggal Akhir!");
+          setLoading(false);
+          return;
+        }
       }
 
-      // 3. Tarik Data Order
-      let query = supabase
+      const { data: vendorsList } = await supabase.from('vendors').select('id, brand');
+      const vendorDict = {};
+      if (vendorsList) vendorsList.forEach(v => vendorDict[v.id] = v.brand);
+
+      const { data: wakasisOrders } = await supabase
+        .from('orders')
+        .select('order_date, satdik_id, class_name, total_netto, porsi_masak')
+        .gte('order_date', startStr)
+        .lte('order_date', endStr);
+
+      let dailyRatio = {};
+      (wakasisOrders || []).forEach(o => {
+        const date = o.order_date;
+        if (!dailyRatio[date]) dailyRatio[date] = { KB: 0, RA: 0, MI_Rendah: 0, MI_Tinggi: 0, MTs: 0, MA: 0 };
+        
+        const satdik = (o.satdik_id || '').toLowerCase();
+        const kelas = (o.class_name || '').toLowerCase();
+        const qty = o.porsi_masak != null ? Number(o.porsi_masak) : Number(o.total_netto || 0);
+        
+        if (satdik.includes('kelompok bermain') || satdik === 'kb') dailyRatio[date].KB += qty;
+        else if (satdik.includes('raudhatul athfal') || satdik === 'ra') dailyRatio[date].RA += qty;
+        else if (satdik.includes('madrasah tsanawiyah') || satdik === 'mts') dailyRatio[date].MTs += qty;
+        else if (satdik.includes('madrasah aliyah') || satdik === 'ma') dailyRatio[date].MA += qty;
+        else if (satdik.includes('madrasah ibtidaiyah') || satdik === 'mi') {
+          if (/[123]/.test(kelas)) dailyRatio[date].MI_Rendah += qty;
+          else if (/[456]/.test(kelas)) dailyRatio[date].MI_Tinggi += qty;
+          else dailyRatio[date].MI_Rendah += qty;
+        }
+      });
+
+      const { data: orders, error } = await supabase
         .from('vendor_orders')
-        .select('order_date, vendor_id, actual_box_qty, actual_prasmanan_qty, target_pegawai, target_rendah, target_tinggi')
+        .select('order_date, vendor_id, target_pegawai, target_rendah, target_tinggi')
         .eq('qc_status', 'Selesai')
         .gte('order_date', startStr)
         .lte('order_date', endStr);
 
-      const { data: orders, error } = await query;
       if (error) throw error;
 
       const hargaPegawai = 16000;
@@ -60,11 +99,15 @@ export default function AnalitikDashboard() {
 
       let dailyMap = {};
       let satdikMap = {
-        'Pegawai (Pusat/Umum)': 0,
-        'Kelas Rendah (KB, RA, MI 1-3)': 0,
-        'Kelas Tinggi (MI 4-6, MTs, MA)': 0
+        'Pegawai (Pusat)': { rupiah: 0, porsi: 0 },
+        'KB (Kelompok Bermain)': { rupiah: 0, porsi: 0 },
+        'RA (Raudhatul Athfal)': { rupiah: 0, porsi: 0 },
+        'MI Kelas Rendah (1-3)': { rupiah: 0, porsi: 0 },
+        'MI Kelas Tinggi (4-6)': { rupiah: 0, porsi: 0 },
+        'MTs (Madrasah Tsanawiyah)': { rupiah: 0, porsi: 0 },
+        'MA (Madrasah Aliyah)': { rupiah: 0, porsi: 0 }
       };
-      let vendorExpenseMap = {}; // 🌟 WADAH BARU UNTUK VENDOR
+      let vendorExpenseMap = {}; 
       
       let totalPengeluaran = 0;
       let totalPorsi = 0;
@@ -72,58 +115,109 @@ export default function AnalitikDashboard() {
       (orders || []).forEach(o => {
         const tgl = o.order_date;
         const vId = o.vendor_id;
-        const porsiPegawai = o.target_pegawai || 0;
-        const porsiRendah = o.target_rendah || 0;
-        const porsiTinggi = o.target_tinggi || 0;
-
-        const rpPegawai = porsiPegawai * hargaPegawai;
-        const rpRendah = porsiRendah * hargaRendah;
-        const rpTinggi = porsiTinggi * hargaTinggi;
         
-        const harianTotalRp = rpPegawai + rpRendah + rpTinggi;
-        const harianTotalPorsi = porsiPegawai + porsiRendah + porsiTinggi;
+        const dReq = dailyRatio[tgl] || { KB: 0, RA: 0, MI_Rendah: 0, MI_Tinggi: 0, MTs: 0, MA: 0 };
+        
+        const sumRendah = dReq.KB + dReq.RA + dReq.MI_Rendah;
+        const sumTinggi = dReq.MTs + dReq.MA + dReq.MI_Tinggi;
 
-        let isValid = false;
-        if (filterSatdik === 'Semua Unit') isValid = true;
-        if (filterSatdik === 'Pegawai' && porsiPegawai > 0) isValid = true;
-        if (filterSatdik === 'Kelas Rendah' && porsiRendah > 0) isValid = true;
-        if (filterSatdik === 'Kelas Tinggi' && porsiTinggi > 0) isValid = true;
+        const rKB = sumRendah ? dReq.KB / sumRendah : 0;
+        const rRA = sumRendah ? dReq.RA / sumRendah : 0;
+        const rMI_Rendah = sumRendah ? dReq.MI_Rendah / sumRendah : (sumRendah === 0 ? 1 : 0);
 
-        if (isValid) {
-          totalPengeluaran += harianTotalRp;
-          totalPorsi += harianTotalPorsi;
+        const rMTs = sumTinggi ? dReq.MTs / sumTinggi : 0;
+        const rMA = sumTinggi ? dReq.MA / sumTinggi : 0;
+        const rMI_Tinggi = sumTinggi ? dReq.MI_Tinggi / sumTinggi : (sumTinggi === 0 ? 1 : 0);
 
-          satdikMap['Pegawai (Pusat/Umum)'] += rpPegawai;
-          satdikMap['Kelas Rendah (KB, RA, MI 1-3)'] += rpRendah;
-          satdikMap['Kelas Tinggi (MI 4-6, MTs, MA)'] += rpTinggi;
+        const pKB = (o.target_rendah || 0) * rKB;
+        const pRA = (o.target_rendah || 0) * rRA;
+        const pMI_Rendah = (o.target_rendah || 0) * rMI_Rendah;
+        
+        const pMI_Tinggi = (o.target_tinggi || 0) * rMI_Tinggi;
+        const pMTs = (o.target_tinggi || 0) * rMTs;
+        const pMA = (o.target_tinggi || 0) * rMA;
+        const pPegawai = o.target_pegawai || 0;
 
-          if (!dailyMap[tgl]) {
-            dailyMap[tgl] = { tanggal: tgl, Pengeluaran: 0, Porsi: 0 };
+        let validKB = 0, validRA = 0, validMI_Rendah = 0, validMI_Tinggi = 0, validMTs = 0, validMA = 0, validPegawai = 0;
+
+        if (filterSatdik === 'Semua Unit') {
+          validKB = pKB; validRA = pRA; validMI_Rendah = pMI_Rendah; validMI_Tinggi = pMI_Tinggi;
+          validMTs = pMTs; validMA = pMA; validPegawai = pPegawai;
+        } else if (filterSatdik === 'Pegawai') validPegawai = pPegawai;
+        else if (filterSatdik === 'KB') validKB = pKB;
+        else if (filterSatdik === 'RA') validRA = pRA;
+        else if (filterSatdik === 'MTs') validMTs = pMTs;
+        else if (filterSatdik === 'MA') validMA = pMA;
+        else if (filterSatdik === 'MI') {
+          if (filterMISub === 'Semua MI') {
+            validMI_Rendah = pMI_Rendah;
+            validMI_Tinggi = pMI_Tinggi;
+          } else if (filterMISub === 'MI Rendah') {
+            validMI_Rendah = pMI_Rendah;
+          } else if (filterMISub === 'MI Tinggi') {
+            validMI_Tinggi = pMI_Tinggi;
           }
-          dailyMap[tgl].Pengeluaran += harianTotalRp;
-          dailyMap[tgl].Porsi += harianTotalPorsi;
+        }
 
-          // 🌟 AGREGASI PENGELUARAN PER VENDOR
-          if (!vendorExpenseMap[vId]) vendorExpenseMap[vId] = 0;
-          vendorExpenseMap[vId] += harianTotalRp;
+        const validTotalPorsi = validKB + validRA + validMI_Rendah + validMI_Tinggi + validMTs + validMA + validPegawai;
+        const validTotalRp = (validKB * hargaRendah) + (validRA * hargaRendah) + (validMI_Rendah * hargaRendah) + 
+                             (validMI_Tinggi * hargaTinggi) + (validMTs * hargaTinggi) + (validMA * hargaTinggi) + 
+                             (validPegawai * hargaPegawai);
+
+        if (validTotalPorsi > 0) {
+          totalPengeluaran += validTotalRp;
+          totalPorsi += Math.round(validTotalPorsi);
+
+          satdikMap['Pegawai (Pusat)'].rupiah += (validPegawai * hargaPegawai);
+          satdikMap['Pegawai (Pusat)'].porsi += Math.round(validPegawai);
+
+          satdikMap['KB (Kelompok Bermain)'].rupiah += (validKB * hargaRendah);
+          satdikMap['KB (Kelompok Bermain)'].porsi += Math.round(validKB);
+
+          satdikMap['RA (Raudhatul Athfal)'].rupiah += (validRA * hargaRendah);
+          satdikMap['RA (Raudhatul Athfal)'].porsi += Math.round(validRA);
+
+          satdikMap['MI Kelas Rendah (1-3)'].rupiah += (validMI_Rendah * hargaRendah);
+          satdikMap['MI Kelas Rendah (1-3)'].porsi += Math.round(validMI_Rendah);
+
+          satdikMap['MI Kelas Tinggi (4-6)'].rupiah += (validMI_Tinggi * hargaTinggi);
+          satdikMap['MI Kelas Tinggi (4-6)'].porsi += Math.round(validMI_Tinggi);
+
+          satdikMap['MTs (Madrasah Tsanawiyah)'].rupiah += (validMTs * hargaTinggi);
+          satdikMap['MTs (Madrasah Tsanawiyah)'].porsi += Math.round(validMTs);
+
+          satdikMap['MA (Madrasah Aliyah)'].rupiah += (validMA * hargaTinggi);
+          satdikMap['MA (Madrasah Aliyah)'].porsi += Math.round(validMA);
+
+          if (!dailyMap[tgl]) dailyMap[tgl] = { tanggal: tgl, Pengeluaran: 0, Porsi: 0 };
+          dailyMap[tgl].Pengeluaran += validTotalRp;
+          dailyMap[tgl].Porsi += Math.round(validTotalPorsi);
+
+          if (!vendorExpenseMap[vId]) vendorExpenseMap[vId] = { rupiah: 0, porsi: 0 };
+          vendorExpenseMap[vId].rupiah += validTotalRp;
+          vendorExpenseMap[vId].porsi += Math.round(validTotalPorsi);
         }
       });
 
       const trendArray = Object.values(dailyMap).sort((a, b) => new Date(a.tanggal) - new Date(b.tanggal));
       
       const pieArray = Object.keys(satdikMap)
-        .filter(key => satdikMap[key] > 0)
-        .map(key => ({ name: key, value: satdikMap[key] }));
+        .filter(key => satdikMap[key].rupiah > 0)
+        .map(key => ({ 
+          name: key, 
+          value: satdikMap[key].rupiah, 
+          porsi: satdikMap[key].porsi 
+        }));
 
-      // 🌟 FORMAT DATA VENDOR UNTUK GRAFIK (Diurutkan dari terbesar ke terkecil)
       const vendorArray = Object.keys(vendorExpenseMap).map(key => ({
         name: vendorDict[key] || 'Vendor Tidak Dikenal',
-        Pengeluaran: vendorExpenseMap[key]
+        Pengeluaran: vendorExpenseMap[key].rupiah,
+        porsi: vendorExpenseMap[key].porsi
       })).sort((a, b) => b.Pengeluaran - a.Pengeluaran);
 
       setTrendData(trendArray);
       setPieData(pieArray);
-      setVendorChartData(vendorArray); // 🌟 SET STATE VENDOR
+      setVendorChartData(vendorArray); 
       setSummary({ total: totalPengeluaran, porsi: totalPorsi });
 
     } catch (err) {
@@ -137,48 +231,114 @@ export default function AnalitikDashboard() {
     return new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', minimumFractionDigits: 0 }).format(angka || 0);
   };
 
+  // 🌟 CUSTOM TOOLTIP YANG MENAMPILKAN RUPIAH & PORSI SEKALIGUS
   const CustomTooltip = ({ active, payload, label }) => {
     if (active && payload && payload.length) {
+      const data = payload[0].payload;
       return (
-        <div className="bg-slate-800/90 backdrop-blur-md p-4 rounded-xl border border-slate-700 shadow-2xl text-white">
-          <p className="font-bold text-slate-300 mb-2">{label}</p>
-          <p className="font-black text-emerald-400 text-lg">{formatRupiah(payload[0].value)}</p>
-          {payload[1] && <p className="font-medium text-blue-300 text-sm mt-1">{payload[1].value} Porsi Terkirim</p>}
+        <div className="bg-slate-800/95 backdrop-blur-md p-4 rounded-xl border border-slate-700 shadow-2xl text-white">
+          <p className="font-bold text-slate-300 mb-2 border-b border-slate-700 pb-1">{label || data.name}</p>
+          <p className="font-black text-emerald-400 text-base">{formatRupiah(data.Pengeluaran || data.value)}</p>
+          <p className="font-bold text-blue-300 text-sm mt-1">🍱 {data.porsi || data.Porsi || 0} Porsi Tereksekusi</p>
         </div>
       );
     }
     return null;
   };
 
+  const getRangeLabel = () => {
+    if (timeRange === 'custom') return 'Kustom';
+    if (timeRange === 'minggu') return 'Mingguan';
+    if (timeRange === 'bulan') return 'Bulanan';
+    return 'Tahunan';
+  };
+
   return (
     <AdminLayout title="Dashboard Analitik Katering">
       
-      {/* 🌟 CONTROL PANEL (FILTER) */}
-      <div className="bg-white p-6 rounded-[2rem] shadow-sm border border-slate-100 mb-8 flex flex-col md:flex-row gap-6 items-center justify-between relative overflow-hidden">
+      {/* CONTROL PANEL (FILTER) */}
+      <div className="bg-white p-6 rounded-[2rem] shadow-sm border border-slate-100 mb-8 flex flex-col xl:flex-row gap-6 items-center justify-between relative overflow-hidden">
         <div className="absolute top-0 right-0 w-32 h-32 bg-indigo-50 rounded-full blur-3xl opacity-60 -z-10"></div>
         
-        <div className="flex gap-4 w-full md:w-auto">
-          <div className="flex-1">
+        <div className="flex flex-col md:flex-row gap-4 w-full xl:w-auto flex-wrap">
+          <div className="flex-1 min-w-[200px]">
             <label className="block text-[10px] font-extrabold text-slate-400 uppercase tracking-widest mb-2">Rentang Waktu</label>
-            <select value={timeRange} onChange={(e) => setTimeRange(e.target.value)} className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl outline-none font-bold text-sm text-slate-700 focus:ring-2 focus:ring-indigo-500 transition-all">
+            <select 
+              value={timeRange} 
+              onChange={(e) => setTimeRange(e.target.value)} 
+              className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl outline-none font-bold text-sm text-slate-700 focus:ring-2 focus:ring-indigo-500 transition-all cursor-pointer"
+            >
               <option value="minggu">7 Hari Terakhir</option>
               <option value="bulan">30 Hari Terakhir</option>
               <option value="tahun">1 Tahun Terakhir</option>
+              <option value="custom">Kustomisasi Tanggal...</option>
             </select>
           </div>
-          <div className="flex-1">
+
+          {timeRange === 'custom' && (
+            <div className="flex-1 flex gap-2 min-w-[250px] animate-fade-in">
+              <div className="w-1/2">
+                <label className="block text-[10px] font-extrabold text-slate-400 uppercase tracking-widest mb-2">Dari Tanggal</label>
+                <input 
+                  type="date" 
+                  value={customStartDate} 
+                  onChange={e => setCustomStartDate(e.target.value)} 
+                  className="w-full px-3 py-3 bg-slate-50 border border-slate-200 rounded-xl outline-none font-bold text-xs text-slate-700 focus:ring-2 focus:ring-indigo-500 cursor-pointer" 
+                />
+              </div>
+              <div className="w-1/2">
+                <label className="block text-[10px] font-extrabold text-slate-400 uppercase tracking-widest mb-2">Sampai Tanggal</label>
+                <input 
+                  type="date" 
+                  value={customEndDate} 
+                  onChange={e => setCustomEndDate(e.target.value)} 
+                  className="w-full px-3 py-3 bg-slate-50 border border-slate-200 rounded-xl outline-none font-bold text-xs text-slate-700 focus:ring-2 focus:ring-indigo-500 cursor-pointer" 
+                />
+              </div>
+            </div>
+          )}
+
+          <div className="flex-1 min-w-[200px]">
             <label className="block text-[10px] font-extrabold text-slate-400 uppercase tracking-widest mb-2">Filter Unit (Satdik)</label>
-            <select value={filterSatdik} onChange={(e) => setFilterSatdik(e.target.value)} className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl outline-none font-bold text-sm text-slate-700 focus:ring-2 focus:ring-indigo-500 transition-all">
+            <select 
+              value={filterSatdik} 
+              onChange={(e) => {
+                setFilterSatdik(e.target.value);
+                setFilterMISub('Semua MI');
+              }} 
+              className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl outline-none font-bold text-sm text-slate-700 focus:ring-2 focus:ring-indigo-500 transition-all cursor-pointer"
+            >
               <option value="Semua Unit">Pusat & Semua Satdik</option>
               <option value="Pegawai">Khusus Pegawai (Pusat)</option>
-              <option value="Kelas Rendah">Khusus Kelas Rendah</option>
-              <option value="Kelas Tinggi">Khusus Kelas Tinggi</option>
+              <option value="KB">Kelompok Bermain (KB)</option>
+              <option value="RA">Raudhatul Athfal (RA)</option>
+              <option value="MI">Madrasah Ibtidaiyah (MI)</option>
+              <option value="MTs">Madrasah Tsanawiyah (MTs)</option>
+              <option value="MA">Madrasah Aliyah (MA)</option>
             </select>
           </div>
+
+          {filterSatdik === 'MI' && (
+            <div className="flex-1 min-w-[200px] animate-fade-in">
+              <label className="block text-[10px] font-extrabold text-slate-400 uppercase tracking-widest mb-2">Rincian Kelas MI</label>
+              <select 
+                value={filterMISub} 
+                onChange={(e) => setFilterMISub(e.target.value)} 
+                className="w-full px-4 py-3 bg-indigo-50 border border-indigo-200 rounded-xl outline-none font-bold text-sm text-indigo-700 focus:ring-2 focus:ring-indigo-500 transition-all cursor-pointer"
+              >
+                <option value="Semua MI">MI Keseluruhan</option>
+                <option value="MI Rendah">MI Kelas Rendah (1, 2, 3)</option>
+                <option value="MI Tinggi">MI Kelas Tinggi (4, 5, 6)</option>
+              </select>
+            </div>
+          )}
+
         </div>
 
-        <div className="text-right w-full md:w-auto border-t md:border-t-0 md:border-l border-slate-100 pt-4 md:pt-0 md:pl-6">
-          <p className="text-[10px] font-extrabold text-slate-400 uppercase tracking-widest mb-1">Total Pengeluaran ({timeRange})</p>
+        <div className="text-left md:text-right w-full xl:w-auto border-t xl:border-t-0 xl:border-l border-slate-100 pt-4 xl:pt-0 xl:pl-6 min-w-[220px]">
+          <p className="text-[10px] font-extrabold text-slate-400 uppercase tracking-widest mb-1">
+            Total Pengeluaran ({getRangeLabel()})
+          </p>
           <p className="text-3xl font-black text-slate-800">{loading ? 'Menghitung...' : formatRupiah(summary.total)}</p>
           <p className="text-xs font-bold text-emerald-500 mt-1">🍱 {summary.porsi} Total Porsi Tereksekusi</p>
         </div>
@@ -192,7 +352,7 @@ export default function AnalitikDashboard() {
       ) : (
         <div className="grid grid-cols-1 xl:grid-cols-3 gap-8">
           
-          {/* 🌟 CHART 1: TREND PENGELUARAN (BAR/AREA CHART) */}
+          {/* CHART 1: TREN PENGELUARAN */}
           <div className="xl:col-span-2 bg-white p-8 rounded-[2rem] shadow-sm border border-slate-100">
             <h3 className="text-lg font-bold text-slate-800 mb-6 flex items-center gap-2">
               <span>📈</span> Tren Pengeluaran Harian
@@ -220,7 +380,7 @@ export default function AnalitikDashboard() {
             </div>
           </div>
 
-          {/* 🌟 CHART 2: DISTRIBUSI PER UNIT (DONUT CHART) */}
+          {/* CHART 2: DISTRIBUSI ANGGARAN UNIT (DILENGKAPI INFO PORSI) */}
           <div className="bg-white p-8 rounded-[2rem] shadow-sm border border-slate-100 flex flex-col">
             <h3 className="text-lg font-bold text-slate-800 mb-6 flex items-center gap-2">
               <span>🍩</span> Distribusi Anggaran Unit
@@ -231,45 +391,36 @@ export default function AnalitikDashboard() {
               ) : (
                 <ResponsiveContainer width="100%" height="100%">
                   <PieChart>
-                    <Pie
-                      data={pieData}
-                      cx="50%" cy="50%"
-                      innerRadius={60}
-                      outerRadius={90}
-                      paddingAngle={5}
-                      dataKey="value"
-                      stroke="none"
-                    >
-                      {pieData.map((entry, index) => (
-                        <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
-                      ))}
+                    <Pie data={pieData} cx="50%" cy="50%" innerRadius={60} outerRadius={90} paddingAngle={5} dataKey="value" stroke="none">
+                      {pieData.map((entry, index) => <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />)}
                     </Pie>
-                    <Tooltip formatter={(value) => formatRupiah(value)} contentStyle={{ borderRadius: '1rem', border: 'none', boxShadow: '0 10px 15px -3px rgb(0 0 0 / 0.1)' }} />
+                    <Tooltip content={<CustomTooltip />} />
                   </PieChart>
                 </ResponsiveContainer>
               )}
-              {/* Text Center Donut */}
               <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none mt-4">
                 <span className="text-[10px] font-extrabold text-slate-400 uppercase tracking-widest">Total</span>
                 <span className="text-lg font-black text-slate-700">100%</span>
               </div>
             </div>
 
-            {/* Custom Legend */}
             <div className="mt-6 space-y-3">
               {pieData.map((entry, index) => (
-                <div key={index} className="flex justify-between items-center text-sm">
+                <div key={index} className="flex justify-between items-center text-sm border-b border-slate-50 pb-2 last:border-0">
                   <div className="flex items-center gap-2">
-                    <div className="w-3 h-3 rounded-full" style={{ backgroundColor: COLORS[index % COLORS.length] }}></div>
-                    <span className="font-bold text-slate-600 truncate max-w-[120px]" title={entry.name}>{entry.name}</span>
+                    <div className="w-3 h-3 rounded-full flex-shrink-0" style={{ backgroundColor: COLORS[index % COLORS.length] }}></div>
+                    <span className="font-bold text-slate-600 truncate max-w-[110px]" title={entry.name}>{entry.name}</span>
                   </div>
-                  <span className="font-black text-slate-800">{formatRupiah(entry.value)}</span>
+                  <div className="text-right">
+                    <p className="font-black text-slate-800 text-xs">{formatRupiah(entry.value)}</p>
+                    <p className="text-[10px] font-extrabold text-blue-600">🍱 {entry.porsi} Porsi</p>
+                  </div>
                 </div>
               ))}
             </div>
           </div>
 
-          {/* 🌟 CHART 3: DISTRIBUSI PEMBAYARAN PER VENDOR (BAR CHART) */}
+          {/* CHART 3: REKAPITULASI VENDOR (DILENGKAPI INFO PORSI) */}
           {!loading && vendorChartData.length > 0 && (
             <div className="xl:col-span-3 bg-white p-8 rounded-[2rem] shadow-sm border border-slate-100 mt-2">
               <div className="flex justify-between items-center mb-6">
@@ -285,7 +436,7 @@ export default function AnalitikDashboard() {
                     <CartesianGrid strokeDasharray="3 3" horizontal={true} vertical={false} stroke="#e2e8f0" />
                     <XAxis type="number" tickFormatter={(val) => `Rp${val/1000000}Jt`} axisLine={false} tickLine={false} tick={{fill: '#64748b', fontSize: 12}} />
                     <YAxis type="category" dataKey="name" axisLine={false} tickLine={false} tick={{fill: '#475569', fontSize: 13, fontWeight: 'bold'}} width={150} />
-                    <Tooltip cursor={{fill: '#f8fafc'}} content={<CustomTooltip />} />
+                    <Tooltip content={<CustomTooltip />} />
                     <Bar dataKey="Pengeluaran" fill="#10b981" radius={[0, 8, 8, 0]} barSize={32}>
                       {vendorChartData.map((entry, index) => (
                         <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
