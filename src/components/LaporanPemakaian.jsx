@@ -106,7 +106,7 @@ export default function LaporanPemakaian() {
     
     // Pastikan ekspor tetap memakai semua data hasil filter, bukan cuma data halaman 1
     const dataExcel = filteredLogs.map((log, i) => {
-      const isMasuk = log.action === 'Pasok' || log.type === 'IN';
+      const isMasuk = log.action === 'Pasok' || log.type === 'IN' || log.action === 'Terima' || log.action === 'TERIMA';
       return {
         "No": i + 1,
         "Waktu Transaksi": formatWaktu(log.created_at),

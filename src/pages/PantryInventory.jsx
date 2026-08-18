@@ -2,7 +2,18 @@ import { useState, useEffect } from 'react';
 import { supabase } from '../lib/supabase';
 import PantryLayout from '../components/PantryLayout';
 
-export default function PantryInventory() {
+// Letakkan ini tepat di bawah import, di atas fungsi utama
+const toProperCase = (str) => {
+  if (!str) return '';
+  return str
+    .toLowerCase()
+    .split(' ')
+    .map(word => word.charAt(0).toUpperCase() + word.slice(1))
+    .join(' ');
+};
+
+export default function PramubaktiDashboard() {
+  // ... sisa kode Kawan ...
   const [activeTab, setActiveTab] = useState('stok'); // Tab Navigasi
   const [items, setItems] = useState([]);
   const [loans, setLoans] = useState([]); // Data Peminjaman Aktif
@@ -66,21 +77,22 @@ export default function PantryInventory() {
     if(!newItem.name) return alert("Silakan isi Nama Barang!");
     if(!newItem.unit) return alert("Silakan isi Satuan Ukur!");
 
-    // 🌟 PROTEKSI MASTER DATA GALON
-    const nameLower = newItem.name.toLowerCase();
+    // Panggil fungsi toProperCase di sini
+    const cleanedName = toProperCase(newItem.name); 
+
+    const nameLower = cleanedName.toLowerCase();
     if ((nameLower.includes('galon') || nameLower.includes('air mineral')) && userRole !== 'logistik' && userRole !== 'admin') {
-      return alert("⚠️ Akses Ditolak!\n\nHanya role LOGISTIK yang berhak menambah master data Galon. Silakan gunakan fitur 'Ambil Galon' di portal Anda.");
+      return alert("⚠️ Akses Ditolak!\n\nHanya role LOGISTIK yang berhak menambah master data Galon.");
     }
 
     try {
-      // Mengambil input stok awal, jika kosong jadikan 0
       const initialStock = parseFloat(newItem.stock) || 0; 
 
       const { error } = await supabase.from('kitchen_inventory').insert([{ 
-        name: newItem.name, 
+        name: cleanedName, // <--- Gunakan variabel yang sudah diformat
         unit: newItem.unit, 
         item_type: newItem.item_type, 
-        stock: initialStock, // <--- DISUNTIKKAN KE SINI
+        stock: initialStock,
         is_active: true 
       }]);
       
@@ -107,21 +119,22 @@ export default function PantryInventory() {
   const handleUpdateItem = async (e) => {
     e.preventDefault();
 
-    // 🌟 PROTEKSI EDIT MASTER DATA GALON
-    const editNameLower = editModal.name.toLowerCase();
+    // Panggil fungsi toProperCase di sini
+    const cleanedName = toProperCase(editModal.name); 
+
+    const editNameLower = cleanedName.toLowerCase();
     if ((editNameLower.includes('galon') || editNameLower.includes('air mineral')) && userRole !== 'logistik' && userRole !== 'admin') {
       return alert("⚠️ Akses Ditolak!\n\nHanya role LOGISTIK yang berhak mengedit data Galon.");
     }
 
     try {
-      // ... (lanjutan kode update Kawan tetap sama) ...
       const updatedStock = parseFloat(editModal.stock) || 0;
 
       await supabase.from('kitchen_inventory').update({ 
-        name: editModal.name, 
+        name: cleanedName, // <--- Gunakan variabel yang sudah diformat
         unit: editModal.unit, 
         item_type: editModal.item_type,
-        stock: updatedStock // <--- UPDATE STOK FISIK
+        stock: updatedStock
       }).eq('id', editModal.id);
 
       alert("✅ Data barang berhasil diupdate!");
@@ -142,18 +155,35 @@ export default function PantryInventory() {
     if (!parsedQty || parsedQty <= 0) return alert("Jumlah tidak valid!");
     
     try {
+      // 🌟 1. TARIK DATA USER YANG SEDANG LOGIN (Kecuali jika Pinjam)
+      let finalActorName = 'Dapur Pusat';
+      
+      if (modal.action === 'Pinjam' && modal.actor) {
+        // Jika aksi Pinjam, gunakan nama Pramubakti dari form input
+        finalActorName = modal.actor;
+      } else {
+        // Jika Terima / Pakai, tarik nama asli user yang login
+        const { data: { user } } = await supabase.auth.getUser();
+        if (user) {
+          const { data: profile } = await supabase.from('profiles').select('full_name, name, nama').eq('id', user.id).single();
+          // Cari nama dari kolom yang tersedia di tabel profiles Kawan
+          if (profile) finalActorName = profile.full_name || profile.name || profile.nama || 'Dapur Pusat';
+        }
+      }
+
       let newStock = parseFloat(modal.item.stock || 0);
       newStock = (modal.action === 'Pakai' || modal.action === 'Pinjam') ? newStock - parsedQty : newStock + parsedQty;
 
       const { error: invErr } = await supabase.from('kitchen_inventory').update({ stock: newStock }).eq('id', modal.item.id);
       if (invErr) throw invErr;
 
+      // 🌟 2. MASUKKAN finalActorName KE DALAM DATABASE TRANSAKSI
       const { error: trxErr } = await supabase.from('kitchen_transactions').insert([{
         item_id: modal.item.id, 
         item_name: modal.item.name || 'Tanpa Nama', 
         action: modal.action, 
         qty: parsedQty, 
-        actor_name: modal.actor || 'Dapur Pusat',
+        actor_name: finalActorName, // <--- SUDAH DINAMIS DI SINI
         status: modal.action === 'Pinjam' ? 'Dipinjam' : 'Selesai'
       }]);
       if (trxErr) throw trxErr;

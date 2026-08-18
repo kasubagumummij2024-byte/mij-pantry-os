@@ -5,7 +5,6 @@ import { useNavigate } from 'react-router-dom';
 export default function RoleSwitcher() {
   const [userRole, setUserRole] = useState('');
   const [userName, setUserName] = useState('');
-  const [userNip, setUserNip] = useState(''); // <--- STATE UNTUK NIP
   const [isOpen, setIsOpen] = useState(false);
   const navigate = useNavigate();
 
@@ -17,12 +16,10 @@ export default function RoleSwitcher() {
     try {
       const { data: { user } } = await supabase.auth.getUser();
       if (user) {
-        // Tarik NIP juga dari database
-        const { data: profile } = await supabase.from('profiles').select('full_name, role, nip').eq('id', user.id).single();
+        const { data: profile } = await supabase.from('profiles').select('full_name, role').eq('id', user.id).single();
         if (profile) {
           setUserRole(profile.role);
           setUserName(profile.full_name);
-          setUserNip(profile.nip || ''); // Simpan NIP-nya
         }
       }
     } catch (err) {
@@ -30,9 +27,8 @@ export default function RoleSwitcher() {
     }
   };
 
-  // Daftar seluruh portal beserta izin role yang bisa mengaksesnya
   const allPortals = [
-    { name: 'Portal Admin (Pusat)', path: '/admin', icon: '✦', roles: ['admin'] }, // 🌟 TAMBAHAN BARU DI SINI
+    { name: 'Portal Admin (Pusat)', path: '/admin', icon: '✦', roles: ['admin'] },
     { name: 'Dapur Utama (Pantry)', path: '/pantry', icon: '🍳', roles: ['admin', 'pantry', 'logistik'] }, 
     { name: 'Logistik Aset', path: '/logistik', icon: '📦', roles: ['admin', 'logistik'] },
     { name: 'Kepegawaian', path: '/kepegawaian', icon: '👔', roles: ['admin', 'kepegawaian'] },
@@ -41,7 +37,6 @@ export default function RoleSwitcher() {
     { name: 'Billing', path: '/admin/billing', icon: '💰', roles: ['admin'] }
   ];
 
-  // Filter portal: Admin bisa melihat semua, user biasa melihat portal miliknya + Pramubakti
   const availablePortals = allPortals.filter(portal => {
     if (userRole === 'admin') return true;
     if (portal.roles.includes('all')) return true;
@@ -83,24 +78,6 @@ export default function RoleSwitcher() {
                 <span>{portal.name}</span>
               </button>
             ))}
-
-            {/* --- JALUR VVIP KHUSUS KASUBAG UMUM (NIP: 20120501115) --- */}
-            {userNip === '20120501115' && (
-              <div className="border-t border-slate-100 mt-1 pt-1 bg-amber-50/50">
-                <p className="px-4 py-1 text-[9px] font-extrabold tracking-widest text-amber-500 uppercase">Akses Eksekutif</p>
-                <button
-                  onClick={() => {
-                    setIsOpen(false);
-                    navigate('/pantry/inventory');
-                  }}
-                  className="w-full text-left px-4 py-2.5 text-xs font-bold text-slate-700 hover:bg-amber-100 hover:text-amber-700 flex items-center gap-3 transition"
-                >
-                  <span className="text-base">🧂</span>
-                  <span>Manajemen Stok Dapur</span>
-                </button>
-              </div>
-            )}
-            {/* -------------------------------------------------------- */}
           </div>
         </div>
       )}
