@@ -42,10 +42,11 @@ export default function PramubaktiDashboard() {
   const [hasSiswaAccess, setHasSiswaAccess] = useState(false);
   const [userSatdik, setUserSatdik] = useState('');
   const [siswaData, setSiswaData] = useState({});
+  
   const [vvipData, setVvipData] = useState({
     orders: [],
-    hrdNotes: '',
-    extraNotes: null
+    upcomingExtras: [], // Untuk list agenda ke depan
+    dailyExtras: null   // Untuk HRD Notes HARI INI
   });
 
   useEffect(() => {
@@ -103,10 +104,29 @@ export default function PramubaktiDashboard() {
   const fetchVvipData = async () => {
     const today = new Date().toLocaleDateString('en-CA');
     try {
+      // Ambil pesanan porsi hari ini
       const { data: orderData } = await supabase.from('orders').select('*').eq('order_date', today);
-      const { data: dailyData } = await supabase.from('daily_extras').select('*').eq('record_date', today).maybeSingle();
-      setVvipData({ orders: orderData || [], dailyExtras: dailyData || null });
-    } catch (error) { console.error("Gagal menarik data VVIP:", error); }
+      
+      // Ambil SEMUA AGENDA / EKSTRA DARI HARI INI KE DEPAN
+      const { data: dailyDataList, error: dailyErr } = await supabase
+        .from('daily_extras')
+        .select('*')
+        .gte('record_date', today)
+        .order('record_date', { ascending: true });
+
+      if (dailyErr) throw dailyErr;
+
+      // FIX: Cari secara spesifik data ekstrak hari ini untuk dimasukkan ke box HRD
+      const todayRecord = dailyDataList?.find(d => d.record_date === today) || null;
+
+      setVvipData({ 
+        orders: orderData || [], 
+        upcomingExtras: dailyDataList || [], 
+        dailyExtras: todayRecord // FIX: State ini sekarang terisi!
+      });
+    } catch (error) { 
+      console.error("Gagal menarik data VVIP & Ekstra:", error); 
+    }
   };
 
   const fetchInventory = async () => {
@@ -415,7 +435,6 @@ export default function PramubaktiDashboard() {
                   <button onClick={fetchLoans} className="text-xs bg-white hover:bg-slate-100 px-3 py-1.5 rounded-lg font-bold text-slate-600 border border-slate-200 transition">↻ Segarkan Data</button>
                 </div>
 
-                {/* 🌟 KOLOM SEARCH BAR */}
                 <div className="mb-4">
                   <input 
                     type="text" 
@@ -438,7 +457,6 @@ export default function PramubaktiDashboard() {
                     {filteredLoans.map(loan => (
                       <div key={loan.id} className="bg-white border border-slate-200 p-5 rounded-2xl flex flex-col sm:flex-row gap-4 items-start sm:items-center justify-between group hover:border-rose-300 transition-colors shadow-sm">
                         <div>
-                          {/* MENGGUNAKAN toProperCase AGAR RAPI */}
                           <p className="font-black text-lg text-slate-800">{toProperCase(loan.item_name)}</p>
                           <p className="text-xs font-bold text-rose-500 mt-1">Acara: {loan.notes?.replace('Tujuan/Acara: ', '') || '-'}</p>
                           <p className="text-[10px] font-extrabold text-slate-400 mt-2 uppercase tracking-widest">
@@ -472,7 +490,10 @@ export default function PramubaktiDashboard() {
             <h2 className="text-xl font-black text-indigo-900 flex items-center gap-2 mb-1"><span>🎯</span> Ringkasan Operasional Hari Ini</h2>
             <p className="text-sm font-medium text-indigo-600 mb-8">Tanggal: {new Date().toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</p>
 
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 xl:gap-8 items-start w-full">
+            {/* FIX: Ubah lg:grid-cols-3 menjadi lg:grid-cols-2 agar simetris (2 kotak di atas, 1 panjang di bawah) */}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 xl:gap-8 items-start w-full">
+              
+              {/* KOTAK 1: BEBAN MASAK (Otomatis 1 kolom) */}
               <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-100 h-full flex flex-col">
                 <h3 className="text-xs font-extrabold text-slate-400 uppercase tracking-widest mb-4 border-b border-slate-100 pb-3 flex items-center gap-2"><span>🍳</span> 1. Beban Masak Dapur</h3>
                 <div className="flex flex-col gap-3 flex-1">
@@ -512,6 +533,7 @@ export default function PramubaktiDashboard() {
                 </div>
               </div>
 
+              {/* KOTAK 2: HRD NOTES (Otomatis 1 kolom) */}
               <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-100 h-full flex flex-col">
                 <h3 className="text-xs font-extrabold text-slate-400 uppercase tracking-widest mb-4 border-b border-slate-100 pb-3 flex items-center gap-2"><span>👔</span> 2. Porsi Ditahan (HRD)</h3>
                 <div className="bg-rose-50 p-5 rounded-xl border border-rose-100 overflow-y-auto max-h-[60vh] flex-1 scrollbar-thin scrollbar-thumb-rose-200 scrollbar-track-transparent">
@@ -519,21 +541,42 @@ export default function PramubaktiDashboard() {
                 </div>
               </div>
 
-              <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-100 h-full flex flex-col">
-                <h3 className="text-xs font-extrabold text-slate-400 uppercase tracking-widest mb-4 border-b border-slate-100 pb-3 flex items-center gap-2"><span>🤝</span> 3. Ekstra: Tamu & Rapat</h3>
-                {vvipData.dailyExtras ? (
-                  <div className="space-y-4 flex-1 flex flex-col">
-                    <div className="flex gap-3">
-                      <div className="flex-1 bg-cyan-50 border border-cyan-100 p-4 rounded-xl"><p className="text-[10px] font-extrabold text-cyan-600 uppercase mb-1 tracking-wider">Tamu VIP</p><p className="text-3xl font-black text-cyan-800">{vvipData.dailyExtras.tamu || 0} <span className="text-xs font-bold">Orang</span></p></div>
-                      <div className="flex-1 bg-emerald-50 border border-emerald-100 p-4 rounded-xl"><p className="text-[10px] font-extrabold text-emerald-600 uppercase mb-1 tracking-wider">Pekerja</p><p className="text-3xl font-black text-emerald-800">{vvipData.dailyExtras.pekerja_lepas || 0} <span className="text-xs font-bold">Orang</span></p></div>
-                    </div>
-                    <div className="bg-slate-50 p-4 rounded-xl border border-slate-100 overflow-y-auto max-h-[45vh] flex-1 scrollbar-thin scrollbar-thumb-slate-200 scrollbar-track-transparent">
-                      <p className="text-[10px] font-extrabold text-slate-400 uppercase mb-2 tracking-widest">Request Khusus (Snack/Kopi):</p>
-                      <p className="text-sm font-bold text-slate-700 whitespace-pre-wrap leading-relaxed">{vvipData.dailyExtras.snack_request || '-'}</p>
-                    </div>
+              {/* KOTAK 3: AGENDA EKSTRA (Menggunakan lg:col-span-2 agar memenuhi baris bawah) */}
+              <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-100 h-full flex flex-col lg:col-span-2">
+                <h3 className="text-xs font-extrabold text-slate-400 uppercase tracking-widest mb-4 border-b border-slate-100 pb-3 flex items-center gap-2">
+                  <span>🤝</span> 3. Jadwal & Request Ekstra (Tamu, Rapat, Logistik)
+                </h3>
+                
+                {vvipData.upcomingExtras && vvipData.upcomingExtras.length > 0 ? (
+                  <div className="space-y-4 flex-1 overflow-y-auto max-h-[500px] pr-2">
+                    {vvipData.upcomingExtras.map((extra, idx) => {
+                      const isToday = extra.record_date === new Date().toLocaleDateString('en-CA');
+                      return (
+                        <div key={extra.id || idx} className={`p-4 rounded-2xl border transition-all ${isToday ? 'bg-cyan-50/70 border-cyan-200 shadow-sm' : 'bg-slate-50 border-slate-200'}`}>
+                          <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 mb-3 pb-2 border-b border-slate-200/60">
+                            <div className="flex items-center gap-2">
+                              <span className={`px-2.5 py-1 rounded-lg text-xs font-black ${isToday ? 'bg-cyan-600 text-white' : 'bg-slate-800 text-white'}`}>
+                                {isToday ? '🔥 HARI INI' : `📅 Tgl: ${extra.record_date}`}
+                              </span>
+                            </div>
+                            <div className="flex gap-4 text-xs font-black">
+                              <span className="text-cyan-700">Tamu VIP: {extra.tamu || 0} Orang</span>
+                              <span className="text-emerald-700">Pekerja: {extra.pekerja_lepas || 0} Orang</span>
+                            </div>
+                          </div>
+
+                          <div>
+                            <p className="text-[10px] font-extrabold text-slate-400 uppercase tracking-wider mb-1">Instruksi / Request Khusus (Snack, Kopi, Alat):</p>
+                            <p className="text-sm font-bold text-slate-700 whitespace-pre-wrap leading-relaxed bg-white p-3 rounded-xl border border-slate-100 shadow-inner">
+                              {extra.snack_request || 'Tidak ada instruksi khusus.'}
+                            </p>
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
                 ) : (
-                  <p className="text-sm font-medium text-slate-400 italic">Tidak ada agenda ekstra terdaftar hari ini.</p>
+                  <p className="text-sm font-medium text-slate-400 italic py-8 text-center">Belum ada agenda ekstra atau rapat terjadwal untuk hari ini dan hari-hari ke depan.</p>
                 )}
               </div>
             </div>

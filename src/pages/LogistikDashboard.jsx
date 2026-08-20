@@ -28,11 +28,26 @@ export default function LogistikDashboard() {
   const [filterKategori, setFilterKategori] = useState('Semua');
   const [pagePenyusutan, setPagePenyusutan] = useState(1);
   const ITEMS_PER_PAGE = 5; 
+  const [upcomingExtras, setUpcomingExtras] = useState([]);
 
   useEffect(() => {
     fetchInventory();
-    fetchActiveLoans(); // Ambil data peminjaman aktif
+    fetchActiveLoans();
+    fetchUpcomingExtras(); // Panggil fungsi baru
   }, []);
+
+  const fetchUpcomingExtras = async () => {
+    const today = new Date().toLocaleDateString('en-CA');
+    try {
+      const { data } = await supabase
+        .from('daily_extras')
+        .select('*')
+        .gte('record_date', today)
+        .order('record_date', { ascending: true });
+      if (data) setUpcomingExtras(data);
+    } catch (err) { console.error(err); }
+  };
+
   const fetchInventory = async () => {
     setLoading(true);
     try {
@@ -179,6 +194,28 @@ export default function LogistikDashboard() {
               <p className="text-base font-bold text-emerald-400">Sinkron Terkendali</p>
             </div>
           </div>
+        </div>
+
+        <div className="bg-white p-6 rounded-[2rem] shadow-sm border border-slate-100 h-full flex flex-col">
+          <h3 className="text-xs font-extrabold text-slate-400 uppercase tracking-widest mb-4 border-b border-slate-100 pb-3 flex items-center gap-2">
+            <span>🤝</span> Agenda & Request Ekstra (Tamu, Rapat, Logistik)
+          </h3>
+          
+          {upcomingExtras.length > 0 ? (
+            <div className="space-y-4 max-h-[400px] overflow-y-auto pr-2">
+              {upcomingExtras.map((extra) => (
+                <div key={extra.id} className="p-4 rounded-2xl border border-slate-100 bg-slate-50">
+                  <div className="flex justify-between items-center mb-2">
+                    <span className="text-[10px] font-black bg-indigo-600 text-white px-2 py-1 rounded-lg">📅 {extra.record_date}</span>
+                    <span className="text-[10px] font-bold text-slate-500">Tamu: {extra.tamu} | Pekerja: {extra.pekerja_lepas}</span>
+                  </div>
+                  <p className="text-sm font-bold text-slate-700">{extra.snack_request}</p>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="text-sm text-slate-400 italic">Tidak ada agenda tamu/rapat mendatang.</p>
+          )}
         </div>
 
         {/* ALERT BOX */}

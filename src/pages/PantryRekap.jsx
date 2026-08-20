@@ -8,6 +8,7 @@ export default function PantryRekap() {
   const [activeTab, setActiveTab] = useState('harian');
   const [orders, setOrders] = useState([]);
   const [extraData, setExtraData] = useState({ pegawai_hadir: 0, pegawai_izin: 0, tamu: 0, pekerja_lepas: 0, snack_request: '', pegawai_izin_notes: '' });
+  const [upcomingExtras, setUpcomingExtras] = useState([]); // State untuk agenda ekstra mendatang
   
   const [kbRaPct, setKbRaPct] = useState(80);
   const [isWeeklyLocked, setIsWeeklyLocked] = useState(false);
@@ -16,7 +17,7 @@ export default function PantryRekap() {
   const [editModal, setEditModal] = useState({ isOpen: false, data: null });
   const [submittingEdit, setSubmittingEdit] = useState(false);
 
-  // --- STATE BARU: REVISI MASSAL ---
+  // --- STATE REVISI MASSAL ---
   const [bulkEffModal, setBulkEffModal] = useState({ isOpen: false, startDate: '', endDate: '', newEff: 80 });
   const [isSubmittingBulk, setIsSubmittingBulk] = useState(false);
   const [filterDate, setFilterDate] = useState('');
@@ -48,6 +49,7 @@ export default function PantryRekap() {
       if (ordersError) throw ordersError;
       setOrders(ordersData || []);
 
+      // Ambil data ekstra hari H untuk metrik utama
       const { data: extraRecord } = await supabase
         .from('daily_extras')
         .select('*')
@@ -59,6 +61,16 @@ export default function PantryRekap() {
       } else {
         setExtraData({ pegawai_hadir: 0, pegawai_izin: 0, tamu: 0, pekerja_lepas: 0, snack_request: '', pegawai_izin_notes: '' });
       }
+
+      // Ambil daftar agenda/ekstra dari hari ini ke depan (untuk persiapan jauh-jauh hari)
+      const { data: extrasList } = await supabase
+        .from('daily_extras')
+        .select('*')
+        .gte('record_date', today)
+        .order('record_date', { ascending: true });
+      
+      setUpcomingExtras(extrasList || []);
+
     } catch (error) {
       console.error("Gagal memuat data:", error.message);
     } finally {
@@ -73,7 +85,6 @@ export default function PantryRekap() {
     const isKBorRA = o.satdik_id === 'Kelompok Bermain' || o.satdik_id === 'Raudhatul Athfal';
     const serveType = (o.serve_type || '').toLowerCase();
     
-    // Efisiensi persentase HANYA berlaku jika KB/RA berjenis Prasmanan (Bukan Box/Kotak)
     const isPrasmanan = serveType.includes('prasmanan');
     const isBoxOrKotak = serveType.includes('box') || serveType.includes('kotak');
 
@@ -93,6 +104,16 @@ export default function PantryRekap() {
     else acc[o.satdik_id].Box += porsi;
     return acc;
   }, {});
+
+  const filteredOrders = orders.filter(o => {
+    const matchDate = filterDate ? o.order_date === filterDate : true;
+    const matchSatdik = filterSatdik ? (o.satdik_id || '').toLowerCase().includes(filterSatdik.toLowerCase()) : true;
+    const matchClass = filterClass ? (o.class_name || '').toLowerCase().includes(filterClass.toLowerCase()) : true;
+    return matchDate && matchSatdik && matchClass;
+  });
+
+  const totalPages = Math.ceil(filteredOrders.length / itemsPerPage) || 1;
+  const currentData = filteredOrders.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage);
 
   const handleUpdatePct = async (val) => {
     let newVal = parseInt(val) || 0;
@@ -264,14 +285,13 @@ export default function PantryRekap() {
     }
   };
 
-  // --- FUNGSI BARU: MEMBUKA KUNCI PESANAN (MINTA REVISI WAKASIS) ---
   const handleUnlockOrder = async (o) => {
     const result = await Swal.fire({
       title: 'Buka Kunci Pesanan?',
       text: `Pesanan kelas ${o.class_name || 'ini'} akan dikembalikan ke status "Menunggu" agar Wakasis bisa mengeditnya. Gembok form global juga akan otomatis dibuka.`,
       icon: 'warning',
       showCancelButton: true,
-      confirmButtonColor: '#f59e0b', // amber-500
+      confirmButtonColor: '#f59e0b',
       cancelButtonColor: '#94a3b8',
       confirmButtonText: '🔓 Ya, Buka Akses',
       cancelButtonText: 'Batal'
@@ -281,7 +301,6 @@ export default function PantryRekap() {
 
     setLoading(true);
     try {
-      // 1. Ubah status pesanan kembali menjadi 'Menunggu' & hapus porsi masak yang sudah di-generate
       const { error: orderError } = await supabase
         .from('orders')
         .update({ status: 'Menunggu', porsi_masak: null })
@@ -289,7 +308,6 @@ export default function PantryRekap() {
       
       if (orderError) throw orderError;
 
-      // 2. Buka gembok global (is_weekly_locked = false) agar form Wakasis terbuka
       if (isWeeklyLocked) {
         const { error: lockError } = await supabase
           .from('order_locks')
@@ -320,9 +338,7 @@ export default function PantryRekap() {
       setLoading(false);
     }
   };
-  // ------------------------------------------------------------------
 
-  // --- FUNGSI BARU: REVISI EFISIENSI MASSAL ---
   const handleBulkUpdateEfisiensi = async () => {
     const { startDate, endDate, newEff } = bulkEffModal;
     const effValue = Number(newEff);
@@ -331,7 +347,6 @@ export default function PantryRekap() {
     if (startDate > endDate) return Swal.fire('Peringatan', 'Tanggal awal tidak boleh lebih besar dari tanggal akhir!', 'warning');
     if (effValue <= 0 || effValue > 100) return Swal.fire('Error', 'Persentase harus antara 1 - 100', 'error');
 
-    // 1. Saring order dari state lokal yang sudah dimuat (Cari KB/RA Prasmanan yang sudah Diproses)
     const targetOrders = orders.filter(o => {
       const isKBorRA = o.satdik_id === 'Kelompok Bermain' || o.satdik_id === 'Raudhatul Athfal';
       const serveType = (o.serve_type || '').toLowerCase();
@@ -360,7 +375,6 @@ export default function PantryRekap() {
 
     setIsSubmittingBulk(true);
     try {
-      // 2. Tembak update massal ke Supabase menggunakan Promise.all
       const updatePromises = targetOrders.map(o => {
         const revisedNetto = Math.ceil((o.total_netto || 0) * (effValue / 100));
         return supabase
@@ -380,24 +394,13 @@ export default function PantryRekap() {
       });
       
       setBulkEffModal({ isOpen: false, startDate: '', endDate: '', newEff: 80 });
-      fetchData(); // Refresh tabel
+      fetchData(); 
     } catch (error) {
       Swal.fire('Gagal', 'Terjadi kesalahan saat revisi massal: ' + error.message, 'error');
     } finally {
       setIsSubmittingBulk(false);
     }
   };
-  // ------------------------------------------------------------------
-  
-  const filteredOrders = orders.filter(o => {
-    const matchDate = filterDate ? o.order_date === filterDate : true;
-    const matchSatdik = filterSatdik ? (o.satdik_id || '').toLowerCase().includes(filterSatdik.toLowerCase()) : true;
-    const matchClass = filterClass ? (o.class_name || '').toLowerCase().includes(filterClass.toLowerCase()) : true;
-    return matchDate && matchSatdik && matchClass;
-  });
-
-  const totalPages = Math.ceil(filteredOrders.length / itemsPerPage) || 1;
-  const currentData = filteredOrders.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage);
 
   const handleExportExcel = () => {
     if (orders.length === 0) {
@@ -448,13 +451,13 @@ export default function PantryRekap() {
       </div>
 
       {activeTab === 'harian' && (
-        <div className="bg-white p-8 rounded-[2rem] shadow-sm shadow-slate-200/50 border border-white/60 animate-fade-in">
-          <div className="flex justify-between items-center mb-6 border-b border-slate-100 pb-4">
+        <div className="bg-white p-8 rounded-[2rem] shadow-sm shadow-slate-200/50 border border-white/60 animate-fade-in space-y-8">
+          <div className="flex justify-between items-center border-b border-slate-100 pb-4">
             <h3 className="text-xl font-bold text-slate-800">Dapur Eksekusi: <span className="text-orange-500">{formatTanggalIndo(today)}</span></h3>
             <button onClick={fetchData} className="text-orange-600 font-bold text-sm hover:underline">↻ Refresh Real-time</button>
           </div>
 
-          <div className="bg-orange-50 p-6 rounded-3xl border border-orange-100 mb-8 flex flex-col md:flex-row items-center justify-between gap-6">
+          <div className="bg-orange-50 p-6 rounded-3xl border border-orange-100 flex flex-col md:flex-row items-center justify-between gap-6">
             <div>
               <h4 className="font-black text-orange-800 text-lg flex items-center gap-2"><span>⚙️</span> Efisiensi Porsi Anak (KB & RA)</h4>
               <p className="text-sm font-medium text-orange-600 mt-1">Hanya berlaku untuk porsi yang berstatus Menunggu. Porsi yang sudah diproses tidak akan berubah.</p>
@@ -466,8 +469,7 @@ export default function PantryRekap() {
             </div>
           </div>
 
-          {/* --- REVISI KARTU INFO & GRAND TOTAL (ANTI DOUBLE-COUNT) --- */}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
             <div className="bg-indigo-50 p-6 rounded-2xl border border-indigo-100 relative overflow-hidden flex flex-col">
               <p className="text-xs font-extrabold text-indigo-400 uppercase tracking-widest mb-3">Porsi Masak (Siswa & Staf)</p>
               
@@ -506,7 +508,7 @@ export default function PantryRekap() {
 
             <div className="bg-amber-50 p-6 rounded-2xl border border-amber-100 flex flex-col justify-between">
               <div>
-                <p className="text-xs font-extrabold text-amber-500 uppercase tracking-widest mb-1">Tamu & Pekerja (Ekstra)</p>
+                <p className="text-xs font-extrabold text-amber-500 uppercase tracking-widest mb-1">Tamu & Pekerja (Hari Ini)</p>
                 <p className="text-4xl font-black text-amber-700">{extraData.tamu + extraData.pekerja_lepas} <span className="text-sm">Porsi</span></p>
               </div>
             </div>
@@ -520,12 +522,40 @@ export default function PantryRekap() {
             </span>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mt-6">
+          {/* --- BAGIAN BARU: AGENDA & REQUEST EKSTRA MENDATANG (PERSIAPAN JAUH-JAUH HARI) --- */}
+          <div className="bg-slate-50 p-6 rounded-[2rem] border border-slate-200 shadow-sm">
+            <h3 className="text-xs font-extrabold text-slate-400 uppercase tracking-widest mb-4 border-b border-slate-200 pb-3 flex items-center gap-2">
+              <span>🤝</span> Agenda & Request Ekstra Mendatang (Persiapan Pantry & Dapur)
+            </h3>
+            
+            {upcomingExtras.length > 0 ? (
+              <div className="space-y-4 max-h-[400px] overflow-y-auto pr-2">
+                {upcomingExtras.map((extra) => {
+                  const isToday = extra.record_date === today;
+                  return (
+                    <div key={extra.id} className={`p-4 rounded-2xl border transition-all ${isToday ? 'bg-cyan-50 border-cyan-200 shadow-sm' : 'bg-white border-slate-200'}`}>
+                      <div className="flex justify-between items-center mb-2 pb-2 border-b border-slate-100">
+                        <span className={`text-[10px] font-black px-2.5 py-1 rounded-lg ${isToday ? 'bg-cyan-600 text-white' : 'bg-slate-800 text-white'}`}>
+                          {isToday ? '🔥 HARI INI' : `📅 Tgl: ${extra.record_date}`}
+                        </span>
+                        <span className="text-[10px] font-bold text-slate-600">Tamu VIP: {extra.tamu || 0} | Pekerja: {extra.pekerja_lepas || 0}</span>
+                      </div>
+                      <p className="text-sm font-bold text-slate-700 whitespace-pre-wrap">{extra.snack_request || 'Tidak ada instruksi khusus.'}</p>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <p className="text-sm text-slate-400 italic">Tidak ada agenda tamu/rapat mendatang yang terjadwal.</p>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             {extraData.snack_request && (
               <div className="bg-amber-50 p-6 rounded-2xl border border-amber-200 shadow-sm flex items-start gap-4">
                 <span className="text-3xl">☕</span>
                 <div className="flex-1">
-                  <p className="text-[10px] font-extrabold text-amber-500 uppercase tracking-widest mb-1">Request Spesial (Tamu & Rapat)</p>
+                  <p className="text-[10px] font-extrabold text-amber-500 uppercase tracking-widest mb-1">Request Spesial Hari Ini (Tamu & Rapat)</p>
                   <p className="text-amber-900 font-medium whitespace-pre-wrap text-sm leading-relaxed">{extraData.snack_request}</p>
                 </div>
               </div>
@@ -690,7 +720,6 @@ export default function PantryRekap() {
                                 ✅ {o.status}
                               </span>
                                                             
-                              {/* TOMBOL BARU: BUKA KUNCI REVISI */}
                               <button 
                                 onClick={() => handleUnlockOrder(o)}
                                 className="px-3 py-1.5 bg-rose-50 hover:bg-rose-500 border border-rose-200 text-rose-600 hover:text-white font-bold text-[10px] uppercase tracking-wider rounded-lg transition-all shadow-sm flex items-center gap-1"
