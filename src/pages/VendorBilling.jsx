@@ -74,7 +74,7 @@ export default function VendorBilling() {
     try {
       const vendorData = vendors.find(v => v.id === selectedVendor);
 
-      // 🌟 CEK APAKAH INVOICE DENGAN VENDOR & TANGGAL INI SUDAH PERNAH TERSIMPAN
+      // Cek apakah invoice sudah pernah tersimpan
       const { data: existingInvoices, error: invError } = await supabase
         .from('vendor_invoices')
         .select('*')
@@ -85,7 +85,7 @@ export default function VendorBilling() {
 
       if (invError) throw invError;
 
-      // Ambil data orders harian seperti biasa untuk kalkulasi rincian
+      // Ambil data rekapitulasi vendor_orders (patokan utama tagihan vendor)
       const { data: orders, error } = await supabase
         .from('vendor_orders')
         .select('*')
@@ -103,12 +103,27 @@ export default function VendorBilling() {
         return;
       }
 
+      // Ambil data orders harian untuk proporsi satuan pendidikan (satdik)
+      const { data: satdikOrders, error: satdikErr } = await supabase
+        .from('orders')
+        .select('*')
+        .gte('order_date', startDate)
+        .lte('order_date', endDate);
+
+      if (satdikErr) throw satdikErr;
+
       let totalBox = 0, totalPrasmanan = 0, totalDefect = 0;
       let validPegawai = 0, validRendah = 0, validTinggi = 0;
       let qcNotesList = [];
-      let dailyDetails = {}; 
+      let dailyDetailsMap = {}; 
 
+      const pricePegawai = vendorData.price_pegawai || 0;
+      const priceRendah = vendorData.price_rendah || 0;
+      const priceTinggi = vendorData.price_tinggi || 0;
+
+      // Proses per tanggal berdasarkan vendor_orders
       orders.forEach(o => {
+        const tgl = o.order_date;
         const targetBox = o.box_qty || 0;
         const actualBox = o.actual_box_qty || 0;
         const targetPras = o.prasmanan_qty || 0;
@@ -120,7 +135,7 @@ export default function VendorBilling() {
         totalBox += actualBox;
         totalPrasmanan += actualPras;
         totalDefect += (o.defect_qty || 0);
-        
+
         const pegTarget = o.target_pegawai || 0;
         const rendahTarget = o.target_rendah || 0;
         const tinggiTarget = o.target_tinggi || 0;
@@ -137,30 +152,91 @@ export default function VendorBilling() {
         validRendah += rendahValid;
         validTinggi += tinggiValid;
 
-        const tgl = o.order_date;
-        if (!dailyDetails[tgl]) {
-          dailyDetails[tgl] = { date: tgl, pegawai: 0, rendah: 0, tinggi: 0, defect: 0 };
-        }
-        dailyDetails[tgl].pegawai += pegValid;
-        dailyDetails[tgl].rendah += rendahValid;
-        dailyDetails[tgl].tinggi += tinggiValid;
-        dailyDetails[tgl].defect += (o.defect_qty || 0);
-
         if (o.qc_notes && o.qc_notes.trim() !== '') {
           qcNotesList.push(`Tgl ${formatTanggalIndo(o.order_date)}: ${o.qc_notes}`);
         }
+
+        // Simpan rekap harian vendor untuk dicocokkan dengan satdik
+        dailyDetailsMap[tgl] = {
+          date: tgl,
+          pegawai: pegValid,
+          rendah: rendahValid,
+          tinggi: tinggiValid
+        };
       });
 
-      const pricePegawai = vendorData.price_pegawai || 0;
-      const priceRendah = vendorData.price_rendah || 0;
-      const priceTinggi = vendorData.price_tinggi || 0;
+      // Petakan proporsi satdik harian berdasarkan tabel orders
+      let formattedDailyDetails = [];
+
+      Object.keys(dailyDetailsMap).sort().forEach(tgl => {
+        const vendorDay = dailyDetailsMap[tgl];
+        const dayOrders = satdikOrders.filter(ord => ord.order_date === tgl);
+
+        let satdikMap = {};
+
+        dayOrders.forEach(ord => {
+          const rawSatdik = ord.satdik_id || 'Lainnya';
+          const satdikName = rawSatdik === 'KEPEGAWAIAN' ? 'HRD / Kepegawaian' : rawSatdik;
+          const qty = Number(ord.porsi_masak !== null && ord.porsi_masak !== undefined ? ord.porsi_masak : ord.total_netto || 0);
+          if (qty <= 0) return;
+
+          let tier = 'rendah';
+          let price = priceRendah;
+
+          if (satdikName === 'HRD / Kepegawaian' || satdikName.toLowerCase().includes('pegawai')) {
+            tier = 'pegawai';
+            price = pricePegawai;
+          } else if (satdikName.includes('Tsanawiyah') || satdikName.includes('Aliyah')) {
+            tier = 'tinggi';
+            price = priceTinggi;
+          } else {
+            tier = 'rendah';
+            price = priceRendah;
+          }
+
+          if (!satdikMap[satdikName]) {
+            satdikMap[satdikName] = { satdik: satdikName, tier, rawQty: 0, price };
+          }
+          satdikMap[satdikName].rawQty += qty;
+        });
+
+        // Hitung total rawQty per tier untuk pembagian proporsional
+        let tierTotals = { pegawai: 0, rendah: 0, tinggi: 0 };
+        Object.values(satdikMap).forEach(item => {
+          tierTotals[item.tier] += item.rawQty;
+        });
+
+        let itemsForDay = [];
+        Object.values(satdikMap).forEach(item => {
+          let finalQty = item.rawQty;
+          // Proporsikan dengan hasil valid vendor jika ada selisih pembulatan
+          if (tierTotals[item.tier] > 0) {
+            const ratio = item.rawQty / tierTotals[item.tier];
+            finalQty = Math.round(vendorDay[item.tier] * ratio);
+          }
+
+          if (finalQty > 0) {
+            itemsForDay.push({
+              satdik: item.satdik,
+              qty: finalQty,
+              price: item.price,
+              subtotal: finalQty * item.price
+            });
+          }
+        });
+
+        if (itemsForDay.length > 0) {
+          formattedDailyDetails.push({
+            date: tgl,
+            items: itemsForDay.sort((a, b) => a.satdik.localeCompare(b.satdik))
+          });
+        }
+      });
 
       const subPegawai = validPegawai * pricePegawai;
       const subRendah = validRendah * priceRendah;
       const subTinggi = validTinggi * priceTinggi;
-      
       const subtotal = subPegawai + subRendah + subTinggi;
-      const sortedDaily = Object.values(dailyDetails).sort((a, b) => new Date(a.date) - new Date(b.date));
 
       setBillingData({
         vendor: vendorData,
@@ -173,17 +249,16 @@ export default function VendorBilling() {
         subPegawai, subRendah, subTinggi,
         subtotal,
         qcNotesList,
-        dailyDetails: sortedDaily
+        dailyDetails: formattedDailyDetails
       });
 
-      // 🌟 JIKA SUDAH ADA DI DATABASE, KUNCI OTOMATIS & AMBIL STATUSNYA
       if (existingInvoices && existingInvoices.length > 0) {
         const savedInv = existingInvoices[0];
         setPenaltyAmount(savedInv.penalty_amount || 0);
-        setInvoiceStatus('Terkunci'); // Langsung kunci agar tombol Simpan berubah menjadi Cetak!
+        setInvoiceStatus('Terkunci');
       } else {
         setPenaltyAmount(0);
-        setInvoiceStatus('Draft'); // Jika belum ada, biarkan status Draft (bisa disimpan)
+        setInvoiceStatus('Draft');
       }
 
     } catch (error) {
@@ -446,12 +521,12 @@ export default function VendorBilling() {
 
               <p className="mb-2 text-xs font-medium">Berdasarkan hasil rekapitulasi QC (Quality Control) Dapur Pusat MIJ, berikut adalah rincian tagihan katering harian yang telah disetujui:</p>
 
-              {/* TABEL RINCIAN FULL WIDTH */}
+              {/* TABEL RINCIAN PER SATUAN PENDIDIKAN KHUSUS VENDOR */}
               <table className="w-full text-left border-collapse border border-black mb-2 text-xs">
                 <thead>
                   <tr className="bg-gray-200">
                     <th className="border border-black py-1 px-2 text-center w-28">Tanggal</th>
-                    <th className="border border-black py-1 px-2">Kategori Layanan Katering</th>
+                    <th className="border border-black py-1 px-2">Satuan Pendidikan / Unit</th>
                     <th className="border border-black py-1 px-2 text-center w-16">Jml Porsi</th>
                     <th className="border border-black py-1 px-2 text-right">Harga Satuan</th>
                     <th className="border border-black py-1 px-2 text-right">Total (Rp)</th>
@@ -459,24 +534,20 @@ export default function VendorBilling() {
                 </thead>
                 <tbody>
                   {billingData.dailyDetails.map((day, dIndex) => {
-                    const rows = [];
-                    if (day.pegawai > 0) rows.push({ label: 'Pegawai (Pusat & Satdik)', qty: day.pegawai, price: billingData.pricePegawai, sub: day.pegawai * billingData.pricePegawai });
-                    if (day.rendah > 0) rows.push({ label: 'Kelas Rendah (KB, RA, MI 1-3)', qty: day.rendah, price: billingData.priceRendah, sub: day.rendah * billingData.priceRendah });
-                    if (day.tinggi > 0) rows.push({ label: 'Kelas Tinggi (MI 4-6, MTs, MA)', qty: day.tinggi, price: billingData.priceTinggi, sub: day.tinggi * billingData.priceTinggi });
+                    const items = day.items || [];
+                    if (items.length === 0) return null;
 
-                    if (rows.length === 0) return null;
-
-                    return rows.map((r, rIndex) => (
+                    return items.map((item, rIndex) => (
                       <tr key={`${dIndex}-${rIndex}`}>
                         {rIndex === 0 && (
-                          <td className="border border-black py-1 px-2 text-center font-bold align-top bg-white" rowSpan={rows.length}>
+                          <td className="border border-black py-1 px-2 text-center font-bold align-top bg-white" rowSpan={items.length}>
                             {formatTanggalIndo(day.date)}
                           </td>
                         )}
-                        <td className="border border-black py-1 px-2">{r.label}</td>
-                        <td className="border border-black py-1 px-2 text-center">{r.qty}</td>
-                        <td className="border border-black py-1 px-2 text-right">{formatRupiah(r.price)}</td>
-                        <td className="border border-black py-1 px-2 text-right font-medium">{formatRupiah(r.sub)}</td>
+                        <td className="border border-black py-1 px-2">{item.satdik}</td>
+                        <td className="border border-black py-1 px-2 text-center">{item.qty}</td>
+                        <td className="border border-black py-1 px-2 text-right">{formatRupiah(item.price)}</td>
+                        <td className="border border-black py-1 px-2 text-right font-medium">{formatRupiah(item.subtotal)}</td>
                       </tr>
                     ));
                   })}
