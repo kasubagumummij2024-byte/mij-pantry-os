@@ -182,22 +182,40 @@ export default function VendorBilling() {
 
           let tier = 'rendah';
           let price = priceRendah;
+          let displaySatdikName = satdikName;
 
+          const classNameStr = (ord.class_name || '').toLowerCase();
+
+          // 🌟 PERBAIKAN LOGIKA: Pemisahan Tier Berdasarkan Nama Satdik & Kelas
           if (satdikName === 'HRD / Kepegawaian' || satdikName.toLowerCase().includes('pegawai')) {
             tier = 'pegawai';
             price = pricePegawai;
           } else if (satdikName.includes('Tsanawiyah') || satdikName.includes('Aliyah')) {
             tier = 'tinggi';
             price = priceTinggi;
+          } else if (satdikName === 'Madrasah Ibtidaiyah' || satdikName === 'MI') {
+            // Cek apakah di dalam string kelas ada angka 4, 5, atau 6
+            const isKelasTinggi = classNameStr.includes('4') || classNameStr.includes('5') || classNameStr.includes('6');
+            
+            if (isKelasTinggi) {
+              tier = 'tinggi';
+              price = priceTinggi;
+              displaySatdikName = 'Madrasah Ibtidaiyah (Kls 4,5,6)';
+            } else {
+              tier = 'rendah';
+              price = priceRendah;
+              displaySatdikName = 'Madrasah Ibtidaiyah (Kls 1,2,3)';
+            }
           } else {
             tier = 'rendah';
             price = priceRendah;
           }
 
-          if (!satdikMap[satdikName]) {
-            satdikMap[satdikName] = { satdik: satdikName, tier, rawQty: 0, price };
+          // Gunakan displaySatdikName sebagai key agar MI Tinggi & Rendah tidak bergabung/tertimpa
+          if (!satdikMap[displaySatdikName]) {
+            satdikMap[displaySatdikName] = { satdik: displaySatdikName, tier, rawQty: 0, price };
           }
-          satdikMap[satdikName].rawQty += qty;
+          satdikMap[displaySatdikName].rawQty += qty;
         });
 
         // Hitung total rawQty per tier untuk pembagian proporsional
