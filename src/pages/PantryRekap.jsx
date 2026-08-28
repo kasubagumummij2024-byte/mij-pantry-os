@@ -252,8 +252,22 @@ export default function PantryRekap() {
       const originalNetto = originalOrder.is_edited_by_pantry ? originalOrder.original_netto : originalOrder.total_netto;
       const originalReq = originalOrder.is_edited_by_pantry ? originalOrder.original_request : (originalOrder.special_request || '');
 
+      // --- LOGIKA BARU: Hitung ulang porsi_masak agar tidak nyangkut di angka lama ---
+      let updatedPorsiMasak = o.total_netto; // Setelan standar: porsi masak = total murid/staf
+
+      // Cek apakah ini KB/RA Prasmanan agar efisiensi % tetap berlaku
+      const isKBorRA = o.satdik_id === 'Kelompok Bermain' || o.satdik_id === 'Raudhatul Athfal';
+      const serveType = (o.serve_type || '').toLowerCase();
+      const isPrasmanan = serveType.includes('prasmanan') && !serveType.includes('box') && !serveType.includes('kotak');
+
+      if (isKBorRA && isPrasmanan) {
+        updatedPorsiMasak = Math.ceil(o.total_netto * (kbRaPct / 100));
+      }
+
+      // Eksekusi update ke database, masukkan porsi_masak
       const { error } = await supabase.from('orders').update({
         total_netto: o.total_netto,
+        porsi_masak: updatedPorsiMasak, // ⬅️ BARIS INI YANG MEMPERBAIKI BUG
         special_request: o.special_request,
         edit_reason: o.edit_reason,
         is_edited_by_pantry: true,
