@@ -45,8 +45,8 @@ export default function PramubaktiDashboard() {
   
   const [vvipData, setVvipData] = useState({
     orders: [],
-    upcomingExtras: [], // Untuk list agenda ke depan
-    dailyExtras: null   // Untuk HRD Notes HARI INI
+    upcomingExtras: [], 
+    dailyExtras: null   
   });
 
   useEffect(() => {
@@ -104,10 +104,8 @@ export default function PramubaktiDashboard() {
   const fetchVvipData = async () => {
     const today = new Date().toLocaleDateString('en-CA');
     try {
-      // Ambil pesanan porsi hari ini
       const { data: orderData } = await supabase.from('orders').select('*').eq('order_date', today);
       
-      // Ambil SEMUA AGENDA / EKSTRA DARI HARI INI KE DEPAN
       const { data: dailyDataList, error: dailyErr } = await supabase
         .from('daily_extras')
         .select('*')
@@ -116,13 +114,12 @@ export default function PramubaktiDashboard() {
 
       if (dailyErr) throw dailyErr;
 
-      // FIX: Cari secara spesifik data ekstrak hari ini untuk dimasukkan ke box HRD
       const todayRecord = dailyDataList?.find(d => d.record_date === today) || null;
 
       setVvipData({ 
         orders: orderData || [], 
         upcomingExtras: dailyDataList || [], 
-        dailyExtras: todayRecord // FIX: State ini sekarang terisi!
+        dailyExtras: todayRecord 
       });
     } catch (error) { 
       console.error("Gagal menarik data VVIP & Ekstra:", error); 
@@ -212,7 +209,7 @@ export default function PramubaktiDashboard() {
     setLoading(true);
     try {
       const realActorName = await getActorName();
-      const cleanedItemName = toProperCase(selectedItem.name); // Simpan dalam format proper
+      const cleanedItemName = toProperCase(selectedItem.name); 
       await supabase.from('kitchen_inventory').update({ stock: currentStock - borrowQty }).eq('id', selectedAssetId);
       await supabase.from('kitchen_transactions').insert([{
         item_id: selectedAssetId, item_name: cleanedItemName, action: 'Pinjam', qty: borrowQty, actor_name: realActorName, notes: `Tujuan/Acara: ${borrowLocation}`, status: 'Dipinjam'
@@ -280,6 +277,7 @@ export default function PramubaktiDashboard() {
 
       {activeTab === 'galon' && (
         <div className="animate-fade-in max-w-2xl mx-auto">
+          {/* ... [KODE GALON TETAP SAMA] ... */}
           <div className="bg-cyan-600 p-8 rounded-[2rem] shadow-lg shadow-cyan-600/30 relative overflow-hidden text-white mb-6">
             <div className="absolute top-[-20%] right-[-5%] text-[120px] opacity-20">🧊</div>
             <div className="flex justify-between items-start z-10 relative">
@@ -315,6 +313,7 @@ export default function PramubaktiDashboard() {
 
       {activeTab === 'dapur' && (
         <div className="animate-fade-in max-w-2xl mx-auto">
+          {/* ... [KODE DAPUR TETAP SAMA] ... */}
           <div className="bg-orange-50 p-6 md:p-8 rounded-[2rem] shadow-sm border border-orange-100">
             <div className="mb-6 flex justify-between items-center">
               <div className="flex items-center gap-3"><span className="text-3xl">☕</span><div><h3 className="font-bold text-orange-900 text-lg">Inventaris Dapur</h3><p className="text-xs font-medium text-orange-700">Ambil Gula, Kopi, dll.</p></div></div>
@@ -364,6 +363,7 @@ export default function PramubaktiDashboard() {
 
       {activeTab === 'aset' && hasVvipAccess && (
         <div className="animate-fade-in relative left-1/2 -translate-x-1/2 w-[96vw] xl:w-[98vw] pb-12">
+          {/* ... [KODE ASET TETAP SAMA] ... */}
           <div className="bg-white border border-slate-100 p-6 md:p-8 rounded-[2rem] shadow-sm w-full">
             <div className="mb-8">
               <h2 className="text-xl font-black text-rose-900 flex items-center gap-2 mb-1">
@@ -373,8 +373,6 @@ export default function PramubaktiDashboard() {
             </div>
 
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 xl:gap-8 items-start w-full">
-              
-              {/* KOLOM 1: FORM PINJAM ASET BARU */}
               <div className="bg-rose-50 p-6 md:p-8 rounded-2xl shadow-sm border border-rose-100 h-full flex flex-col">
                 <div className="mb-6 flex justify-between items-center">
                   <div className="flex items-center gap-3">
@@ -428,7 +426,6 @@ export default function PramubaktiDashboard() {
                 </form>
               </div>
 
-              {/* KOLOM 2: DAFTAR PINJAMAN AKTIF DENGAN SEARCH BAR */}
               <div className="bg-slate-50 p-6 md:p-8 rounded-2xl shadow-sm border border-slate-200 flex flex-col h-full min-h-[500px]">
                 <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-4">
                   <h3 className="text-xl font-bold text-slate-800">Status Peminjaman Aktif</h3>
@@ -490,50 +487,89 @@ export default function PramubaktiDashboard() {
             <h2 className="text-xl font-black text-indigo-900 flex items-center gap-2 mb-1"><span>🎯</span> Ringkasan Operasional Hari Ini</h2>
             <p className="text-sm font-medium text-indigo-600 mb-8">Tanggal: {new Date().toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</p>
 
-            {/* FIX: Ubah lg:grid-cols-3 menjadi lg:grid-cols-2 agar simetris (2 kotak di atas, 1 panjang di bawah) */}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 xl:gap-8 items-start w-full">
               
-              {/* KOTAK 1: BEBAN MASAK (Otomatis 1 kolom) */}
+              {/* 🌟 KOTAK 1: BEBAN MASAK (TAMPILAN BARU DENGAN FITUR INTIP KELAS) 🌟 */}
               <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-100 h-full flex flex-col">
-                <h3 className="text-xs font-extrabold text-slate-400 uppercase tracking-widest mb-4 border-b border-slate-100 pb-3 flex items-center gap-2"><span>🍳</span> 1. Beban Masak Dapur</h3>
-                <div className="flex flex-col gap-3 flex-1">
+                <h3 className="text-xs font-extrabold text-slate-400 uppercase tracking-widest mb-4 border-b border-slate-100 pb-3 flex items-center gap-2"><span>🍳</span> 1. Beban Masak & Distribusi Dapur</h3>
+                <div className="flex flex-col gap-3 flex-1 overflow-y-auto max-h-[60vh] pr-1 scrollbar-thin scrollbar-thumb-slate-200">
                   {['Kelompok Bermain', 'Raudhatul Athfal', 'Madrasah Ibtidaiyah', 'Madrasah Tsanawiyah', 'Madrasah Aliyah', 'KEPEGAWAIAN'].map(satdik => {
-                    const unitOrders = vvipData.orders.filter(o => o.satdik_id === satdik);
+                    const unitOrders = vvipData.orders.filter(o => o.satdik_id === satdik).sort((a, b) => (a.class_name || '').localeCompare(b.class_name || ''));
                     if (unitOrders.length === 0) return null;
-                    const groupedOrders = unitOrders.reduce((acc, o) => {
-                      let type = o.serve_type || 'Belum Ditentukan';
-                      if (type === 'Kotak (Box)') type = 'Box'; 
-                      if (!acc[type]) acc[type] = [];
-                      acc[type].push(o);
-                      return acc;
-                    }, {});
+
+                    let totalBox = 0;
+                    let totalPrasmanan = 0;
+                    let totalVendorEfisiensi = 0;
+                    let hasEfisiensi = false;
+
+                    unitOrders.forEach(o => {
+                      const isBox = (o.serve_type || '').toLowerCase().includes('box') || (o.serve_type || '').toLowerCase().includes('kotak');
+                      const qtyAsli = Number(o.total_netto) || 0;
+                      const qtyMasak = Number(o.porsi_masak !== null && o.porsi_masak !== undefined ? o.porsi_masak : o.total_netto || 0);
+
+                      if (isBox) totalBox += qtyAsli;
+                      else totalPrasmanan += qtyAsli;
+                      totalVendorEfisiensi += qtyMasak;
+
+                      if (qtyAsli !== qtyMasak) hasEfisiensi = true;
+                    });
+                    
+                    hasEfisiensi = hasEfisiensi || (satdik === 'Kelompok Bermain' || satdik === 'Raudhatul Athfal');
+
                     return (
-                      <div key={satdik} className="flex flex-col p-3.5 rounded-xl bg-slate-50 border border-slate-100 hover:border-indigo-200 transition duration-300">
-                        <span className="text-sm font-bold text-slate-700 leading-tight mb-2 pb-2 border-b border-slate-200/60">{satdik === 'KEPEGAWAIAN' ? 'HRD/Pegawai' : satdik}</span>
-                        <div className="flex flex-col gap-2.5">
-                          {Object.entries(groupedOrders).map(([type, orders]) => {
-                            const totalAsli = orders.reduce((sum, o) => sum + (Number(o.total_netto) || 0), 0);
-                            const totalEfisiensi = orders.reduce((sum, o) => sum + ((o.porsi_masak !== null && o.porsi_masak !== undefined) ? Number(o.porsi_masak) : Number(o.total_netto || 0)), 0);
-                            const isEfisiensi = totalAsli !== totalEfisiensi || satdik === 'Kelompok Bermain' || satdik === 'Raudhatul Athfal';
-                            return (
-                              <div key={type} className="flex justify-between items-center">
-                                <span className="text-[10px] font-extrabold text-indigo-500 uppercase tracking-wider flex items-center gap-1.5"><span>🍽️</span> {type}</span>
-                                <div className="text-right flex items-center gap-2">
-                                  <span className={`text-xl font-black leading-none ${isEfisiensi ? 'text-amber-600' : 'text-slate-800'}`}>{totalAsli} <span className="text-[9px] font-bold opacity-70">Porsi</span></span>
-                                  {isEfisiensi && <div className="bg-amber-100 px-1.5 py-0.5 rounded text-[9px] font-black text-amber-700 shadow-sm border border-amber-200">Vendor: {totalEfisiensi}</div>}
+                      // 🌟 PERBAIKAN 1: Tambahkan 'shrink-0' agar akordeon MENOLAK digencet/dibuat gepeng oleh sistem
+                      <details key={satdik} className="group shrink-0 bg-white rounded-2xl border border-slate-200 overflow-hidden [&_summary::-webkit-details-marker]:hidden shadow-sm hover:shadow-md transition-all duration-300">
+                        <summary className="p-4 cursor-pointer bg-gradient-to-r from-slate-50 to-white hover:from-indigo-50/50 hover:to-white transition-all flex flex-col gap-3 select-none">
+                          
+                          <div className="flex justify-between items-center">
+                            <span className="font-black text-slate-800 text-sm tracking-wide">{satdik === 'KEPEGAWAIAN' ? 'HRD/Pegawai' : satdik}</span>
+                            <div className="flex items-center gap-2">
+                               <span className="text-slate-400 group-open:rotate-180 transition-transform duration-300 bg-slate-100 rounded-full p-1 w-6 h-6 flex items-center justify-center text-xs">▼</span>
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2">
+                            {totalPrasmanan > 0 && <span className="bg-indigo-50 border border-indigo-100 text-indigo-600 px-2.5 py-1 rounded-lg text-[10px] font-black uppercase tracking-wider flex items-center gap-1 shadow-sm"><span>🍲</span> P: {totalPrasmanan}</span>}
+                            {totalBox > 0 && <span className="bg-orange-50 border border-orange-100 text-orange-600 px-2.5 py-1 rounded-lg text-[10px] font-black uppercase tracking-wider flex items-center gap-1 shadow-sm"><span>📦</span> B: {totalBox}</span>}
+                            {hasEfisiensi && <span className="bg-amber-100 border border-amber-200 text-amber-700 px-2.5 py-1 rounded-lg text-[10px] font-black uppercase tracking-wider ml-auto shadow-sm">Vendor: {totalVendorEfisiensi}</span>}
+                          </div>
+                          
+                        </summary>
+
+                        <div className="p-4 border-t border-slate-100 bg-slate-50/50">
+                          <p className="text-[9px] font-extrabold text-slate-400 uppercase tracking-widest mb-3 pl-1">Rincian Pembagian per Kelas</p>
+                          
+                          {/* 🌟 PERBAIKAN 2: Hapus batas tinggi maksimal. Biarkan ia memanjang alami dan ikuti scroll luar */}
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            {unitOrders.map(o => {
+                              const isBox = (o.serve_type || '').toLowerCase().includes('box') || (o.serve_type || '').toLowerCase().includes('kotak');
+                              const porsi = Number(o.total_netto) || 0;
+                              const porsiMasak = Number(o.porsi_masak !== null && o.porsi_masak !== undefined ? o.porsi_masak : porsi);
+
+                              return (
+                                <div key={o.id} className="bg-white p-3.5 rounded-xl border border-slate-200 shadow-sm flex justify-between items-center hover:border-indigo-300 transition-colors">
+                                  <div>
+                                    <p className="text-xs font-bold text-slate-700">{o.class_name || 'Total Unit'}</p>
+                                    <p className="text-[9px] font-bold text-slate-400 mt-0.5">{isBox ? '📦 Box' : '🍲 Prasmanan'}</p>
+                                  </div>
+                                  <div className="text-right flex flex-col items-end">
+                                    <span className="text-lg font-black text-slate-800 leading-none">{porsi}</span>
+                                    {porsiMasak !== porsi && <span className="text-[8px] font-bold text-amber-500 mt-1 bg-amber-50 px-1.5 py-0.5 rounded border border-amber-100">Efisiensi: {porsiMasak}</span>}
+                                  </div>
                                 </div>
-                              </div>
-                            );
-                          })}
+                              )
+                            })}
+                          </div>
+
                         </div>
-                      </div>
+                      </details>
                     )
                   })}
                   {vvipData.orders.length === 0 && <p className="text-sm font-medium text-slate-400 italic">Belum ada data porsi hari ini.</p>}
                 </div>
               </div>
 
-              {/* KOTAK 2: HRD NOTES (Otomatis 1 kolom) */}
+              {/* KOTAK 2: HRD NOTES */}
               <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-100 h-full flex flex-col">
                 <h3 className="text-xs font-extrabold text-slate-400 uppercase tracking-widest mb-4 border-b border-slate-100 pb-3 flex items-center gap-2"><span>👔</span> 2. Porsi Ditahan (HRD)</h3>
                 <div className="bg-rose-50 p-5 rounded-xl border border-rose-100 overflow-y-auto max-h-[60vh] flex-1 scrollbar-thin scrollbar-thumb-rose-200 scrollbar-track-transparent">
@@ -541,7 +577,7 @@ export default function PramubaktiDashboard() {
                 </div>
               </div>
 
-              {/* KOTAK 3: AGENDA EKSTRA (Menggunakan lg:col-span-2 agar memenuhi baris bawah) */}
+              {/* KOTAK 3: AGENDA EKSTRA */}
               <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-100 h-full flex flex-col lg:col-span-2">
                 <h3 className="text-xs font-extrabold text-slate-400 uppercase tracking-widest mb-4 border-b border-slate-100 pb-3 flex items-center gap-2">
                   <span>🤝</span> 3. Jadwal & Request Ekstra (Tamu, Rapat, Logistik)
@@ -586,6 +622,7 @@ export default function PramubaktiDashboard() {
 
       {activeTab === 'siswa' && hasSiswaAccess && (
         <div className="animate-fade-in w-full max-w-5xl mx-auto space-y-6 pb-12 px-2">
+          {/* ... [KODE DAFTAR SISWA TETAP SAMA] ... */}
           <div className="bg-emerald-50 border border-emerald-100 p-6 md:p-8 rounded-[2rem] shadow-sm">
             <div className="flex flex-col md:flex-row md:justify-between md:items-end gap-4 mb-8">
               <div>
@@ -625,6 +662,7 @@ export default function PramubaktiDashboard() {
 
       {returnModal.isOpen && (
         <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center z-50 p-4 animate-fade-in">
+          {/* ... [KODE MODAL PENGEMBALIAN TETAP SAMA] ... */}
           <div className="bg-white rounded-[2rem] w-full max-w-md overflow-hidden shadow-2xl border border-white/20">
             <div className="p-6 bg-slate-800 text-white">
               <h3 className="text-xl font-black uppercase tracking-widest">Terima Pengembalian</h3>
