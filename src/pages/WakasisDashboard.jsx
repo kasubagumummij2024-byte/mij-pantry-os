@@ -18,14 +18,35 @@ export default function WakasisDashboard() {
   const [stats, setStats] = useState({ total: 0, ikut: 0, tidakIkut: 0, belumKonfirmasi: 0 });
   const [classBreakdown, setClassBreakdown] = useState({ ikut: {}, tidakIkut: {}, belumKonfirmasi: {} });
   
-  // State Modal Detail Nama Siswa
+  // ... [State yang sudah ada sebelumnya]
   const [detailModal, setDetailModal] = useState({ isOpen: false, title: '', students: [], colorClass: '' });
 
+  // 🌟 PERBAIKAN: Eksekusi sensor hari sebelum memuat data dashboard
   useEffect(() => {
+    autoUnlockOnMonday();
     fetchDashboardData();
   }, []);
 
+  // 🌟 FITUR BARU: Sensor Otomatis Buka Akses Orderan
+  const autoUnlockOnMonday = async () => {
+    try {
+      const currentDay = new Date().getDay();
+      
+      // Deteksi: Apakah hari ini Senin (1) atau Selasa (2)?
+      if (currentDay === 1 || currentDay === 2) {
+        // Tembak update ke database secara otomatis di latar belakang
+        await supabase
+          .from('system_settings')
+          .update({ value: 'false' }) 
+          .eq('key', 'form_locked'); 
+      }
+    } catch (error) {
+      console.error("Sensor auto-unlock gagal berjalan:", error);
+    }
+  };
+
   const fetchDashboardData = async () => {
+  // ... [Sisa kode fetchDashboardData Kawan ke bawah tetap sama persis]
     setLoading(true);
     try {
       const { data: { user } } = await supabase.auth.getUser();
