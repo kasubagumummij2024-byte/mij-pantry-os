@@ -24,11 +24,33 @@ export default function WakasisHistory() {
       const { data: { user } } = await supabase.auth.getUser();
       if (!user) return;
 
-      const { data, error } = await supabase
+      // 1. Ambil identitas Satdik (Unit) dari profil Wakasis
+      const { data: profile } = await supabase
+        .from('profiles')
+        .select('satdik_id')
+        .eq('id', user.id)
+        .single();
+        
+      const satdikId = profile?.satdik_id;
+      if (!satdikId) {
+        setLoading(false);
+        return;
+      }
+
+      // 2. Tarik pesanan berdasarkan satdik_id, BUKAN user_id
+      let query = supabase
         .from('orders')
         .select('*')
-        .eq('user_id', user.id)
         .order('order_date', { ascending: false });
+
+      // 3. Trik Virtual Merge (samakan dengan logika di Dashboard)
+      if (satdikId === 'KB & RA' || satdikId === 'PAUD') {
+        query = query.in('satdik_id', ['Kelompok Bermain', 'Raudhatul Athfal']);
+      } else {
+        query = query.ilike('satdik_id', satdikId);
+      }
+
+      const { data, error } = await query;
 
       if (error) throw error;
       setOrders(data || []);
