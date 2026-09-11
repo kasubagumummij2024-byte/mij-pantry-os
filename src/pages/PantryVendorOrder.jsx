@@ -272,31 +272,65 @@ export default function PantryVendorOrder() {
     
     setLoading(true);
     try {
-      const payloads = Object.keys(dailyResults).map(date => ({
-        order_date: date,
-        vendor_id: selectedVendor,
-        box_qty: dailyResults[date].box,
-        prasmanan_qty: dailyResults[date].prasmanan,
-        target_pegawai: dailyResults[date].pegawai,
-        target_rendah: dailyResults[date].rendah,
-        target_tinggi: dailyResults[date].tinggi
-      }));
+      const dates = Object.keys(dailyResults);
 
-      const { error } = await supabase.from('vendor_orders').insert(payloads);
-      if (error) throw error;
+      // --- LOGIKA BARU: UPSERT (CEK DULU SEBELUM INSERT) ---
+      for (const date of dates) {
+        const payloadPO = {
+          box_qty: dailyResults[date].box,
+          prasmanan_qty: dailyResults[date].prasmanan,
+          target_pegawai: dailyResults[date].pegawai,
+          target_rendah: dailyResults[date].rendah,
+          target_tinggi: dailyResults[date].tinggi
+        };
 
+        // 1. Cek apakah PO untuk vendor dan tanggal ini sudah ada di database
+        // Gunakan maybeSingle() agar tidak error jika datanya memang belum ada
+        const { data: existingPO } = await supabase
+          .from('vendor_orders')
+          .select('id')
+          .eq('vendor_id', selectedVendor)
+          .eq('order_date', date)
+          .maybeSingle();
+
+        if (existingPO) {
+          // 2a. Jika SUDAH ADA (misal karena Revisi), maka timpa datanya (UPDATE)
+          const { error: updateError } = await supabase
+            .from('vendor_orders')
+            .update(payloadPO)
+            .eq('id', existingPO.id);
+            
+          if (updateError) throw updateError;
+        } else {
+          // 2b. Jika BELUM ADA, maka buat baru (INSERT)
+          const { error: insertError } = await supabase
+            .from('vendor_orders')
+            .insert([{
+              vendor_id: selectedVendor,
+              order_date: date,
+              status: 'Menunggu Kedatangan',
+              qc_status: 'Menunggu',
+              ...payloadPO
+            }]);
+            
+          if (insertError) throw insertError;
+        }
+      }
+      // -----------------------------------------------------
+
+      // Lanjut ke proses pengiriman WhatsApp
       const vendorData = vendors.find(v => v.id === selectedVendor);
       const waNumber = formatWANumber(vendorData?.whatsapp_number);
       
       if (!waNumber) {
-        alert("Data PO Tersimpan! NAMUN: Nomor WhatsApp vendor tidak ditemukan di sistem. Silakan kirim pesan secara manual.");
+        alert("Data PO Tersimpan/Diperbarui! NAMUN: Nomor WhatsApp vendor tidak ditemukan. Silakan kirim pesan secara manual.");
         return;
       }
 
       const encodedMessage = encodeURIComponent(messageFormat);
       window.open(`https://wa.me/${waNumber}?text=${encodedMessage}`, '_blank');
       
-      alert("PO Berhasil Disimpan ke Database dan dialihkan ke WhatsApp!");
+      alert("PO Berhasil Disimpan/Diperbarui di Database dan dialihkan ke WhatsApp!");
     } catch (error) {
       alert("Gagal menyimpan PO: " + error.message);
     } finally {
