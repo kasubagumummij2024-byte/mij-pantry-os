@@ -138,15 +138,16 @@ export default function AnalitikDashboard() {
         const rMA = sumTinggi ? dReq.MA / sumTinggi : 0;
         const rMI_Tinggi = sumTinggi ? dReq.MI_Tinggi / sumTinggi : (sumTinggi === 0 ? 1 : 0);
 
-        const pKB = (o.target_rendah || 0) * rKB;
-        const pRA = (o.target_rendah || 0) * rRA;
-        const pMI_Rendah = (o.target_rendah || 0) * rMI_Rendah;
+        // 🌟 DIKELILINGI Math.round() AGAR PORSI MENJADI BILANGAN BULAT SEMPURNA
+        const pKB = Math.round((o.target_rendah || 0) * rKB);
+        const pRA = Math.round((o.target_rendah || 0) * rRA);
+        const pMI_Rendah = Math.round((o.target_rendah || 0) * rMI_Rendah);
         
-        const pMI_Tinggi = (o.target_tinggi || 0) * rMI_Tinggi;
-        const pMTs = (o.target_tinggi || 0) * rMTs;
-        const pMA = (o.target_tinggi || 0) * rMA;
+        const pMI_Tinggi = Math.round((o.target_tinggi || 0) * rMI_Tinggi);
+        const pMTs = Math.round((o.target_tinggi || 0) * rMTs);
+        const pMA = Math.round((o.target_tinggi || 0) * rMA);
         const pPegawai = o.target_pegawai || 0;
-        const pKompensasi = dReq.Kompensasi || 0; 
+        const pKompensasi = Math.round(dReq.Kompensasi || 0); 
 
         let validKB = 0, validRA = 0, validMI_Rendah = 0, validMI_Tinggi = 0, validMTs = 0, validMA = 0, validPegawai = 0, validKompensasi = 0;
 
