@@ -8,7 +8,7 @@ export default function PantryRekap() {
   const [activeTab, setActiveTab] = useState('harian');
   const [orders, setOrders] = useState([]);
   const [extraData, setExtraData] = useState({ pegawai_hadir: 0, pegawai_izin: 0, tamu: 0, pekerja_lepas: 0, snack_request: '', pegawai_izin_notes: '' });
-  const [upcomingExtras, setUpcomingExtras] = useState([]); // State untuk agenda ekstra mendatang
+  const [upcomingExtras, setUpcomingExtras] = useState([]);
   
   const [kbRaPct, setKbRaPct] = useState(80);
   const [isWeeklyLocked, setIsWeeklyLocked] = useState(false);
@@ -17,9 +17,13 @@ export default function PantryRekap() {
   const [editModal, setEditModal] = useState({ isOpen: false, data: null });
   const [submittingEdit, setSubmittingEdit] = useState(false);
 
-  // --- STATE REVISI MASSAL ---
   const [bulkEffModal, setBulkEffModal] = useState({ isOpen: false, startDate: '', endDate: '', newEff: 80 });
   const [isSubmittingBulk, setIsSubmittingBulk] = useState(false);
+
+  // --- STATE BARU: SUNTIK KOMPENSASI ---
+  const [injectModal, setInjectModal] = useState({ isOpen: false, targetDate: '' });
+  const [isInjecting, setIsInjecting] = useState(false);
+
   const [filterDate, setFilterDate] = useState('');
   const [filterSatdik, setFilterSatdik] = useState('');
   const [filterClass, setFilterClass] = useState('');
@@ -45,30 +49,48 @@ export default function PantryRekap() {
         .from('orders')
         .select('*')
         .order('order_date', { ascending: false });
-      
+     
       if (ordersError) throw ordersError;
       setOrders(ordersData || []);
 
-      // Ambil data ekstra hari H untuk metrik utama
+      // Ambil data ekstra hari H dari daily_extras
       const { data: extraRecord } = await supabase
         .from('daily_extras')
         .select('*')
         .eq('record_date', today)
-        .maybeSingle(); 
-        
-      if (extraRecord) {
-        setExtraData(extraRecord);
-      } else {
-        setExtraData({ pegawai_hadir: 0, pegawai_izin: 0, tamu: 0, pekerja_lepas: 0, snack_request: '', pegawai_izin_notes: '' });
-      }
+        .maybeSingle();
+       
+      // --- SINKRONISASI OTOMATIS DARI KEPEGAWAIAN (Tabel Orders) ---
+      const kepegawaianOrderToday = (ordersData || []).find(o => o.order_date === today && o.satdik_id === 'KEPEGAWAIAN');
+      
+      const defaultHadir = kepegawaianOrderToday ? (kepegawaianOrderToday.porsi_masak ?? kepegawaianOrderToday.total_netto ?? 0) : 0;
+      const defaultNotes = kepegawaianOrderToday?.special_request || '';
 
-      // Ambil daftar agenda/ekstra dari hari ini ke depan (untuk persiapan jauh-jauh hari)
+      if (extraRecord) {
+        setExtraData({
+          ...extraRecord,
+          pegawai_hadir: extraRecord.pegawai_hadir > 0 ? extraRecord.pegawai_hadir : defaultHadir,
+          pegawai_izin_notes: extraRecord.pegawai_izin_notes || defaultNotes
+        });
+      } else {
+        setExtraData({ 
+          pegawai_hadir: defaultHadir, 
+          pegawai_izin: 0, 
+          tamu: 0, 
+          pekerja_lepas: 0, 
+          snack_request: '', 
+          pegawai_izin_notes: defaultNotes 
+        });
+      }
+      // -------------------------------------------------------------
+
+      // Ambil daftar agenda/ekstra dari hari ini ke depan
       const { data: extrasList } = await supabase
         .from('daily_extras')
         .select('*')
         .gte('record_date', today)
         .order('record_date', { ascending: true });
-      
+     
       setUpcomingExtras(extrasList || []);
 
     } catch (error) {
@@ -86,7 +108,7 @@ export default function PantryRekap() {
     const serveType = (o.serve_type || '').toLowerCase();
     
     const isPrasmanan = serveType.includes('prasmanan');
-    const isBoxOrKotak = serveType.includes('box') || serveType.includes('kotak');
+    const isBoxOrKotak = serveType.includes('box') || serveType.includes('kotak') || serveType.includes('kompensasi');
 
     if (isKBorRA && isPrasmanan && !isBoxOrKotak) {
       return Math.ceil((o.total_netto || 0) * (kbRaPct / 100));
@@ -98,16 +120,18 @@ export default function PantryRekap() {
   const wakasisTodayMasak = todayOrders.reduce((sum, o) => sum + getPorsiMasak(o), 0);
   
   const satdikBreakdown = todayOrders.reduce((acc, o) => {
-    if (!acc[o.satdik_id]) acc[o.satdik_id] = { PrasmananVendor: 0, PrasmananDapur: 0, Box: 0 };
+    if (!acc[o.satdik_id]) acc[o.satdik_id] = { PrasmananVendor: 0, PrasmananDapur: 0, Box: 0, Kompensasi: 0 };
     
     const porsiVendor = getPorsiMasak(o);
     const porsiDapur = o.total_netto || 0; 
-    
     const isPrasmanan = o.serve_type?.toLowerCase().includes('prasmanan');
+    const isKompensasi = o.serve_type?.toLowerCase().includes('kompensasi');
     
     if (isPrasmanan) {
       acc[o.satdik_id].PrasmananVendor += porsiVendor;
       acc[o.satdik_id].PrasmananDapur += porsiDapur;
+    } else if (isKompensasi) {
+      acc[o.satdik_id].Kompensasi += porsiVendor;
     } else {
       acc[o.satdik_id].Box += porsiVendor;
     }
@@ -135,116 +159,50 @@ export default function PantryRekap() {
 
   const handleConfirmOrder = async (o) => {
     if (!isWeeklyLocked) {
-      return Swal.fire({
-        icon: 'warning',
-        title: 'Akses Terkunci',
-        text: 'Kunci form pesanan pekanan terlebih dahulu di Dashboard Dapur Utama!',
-        confirmButtonColor: '#f97316'
-      });
+      return Swal.fire('Akses Terkunci', 'Kunci form pesanan pekanan terlebih dahulu di Dashboard Dapur Utama!', 'warning');
     }
 
     const result = await Swal.fire({
-      title: 'Konfirmasi Pesanan',
-      text: `Proses pesanan untuk ${o.satdik_id} kelas ${o.class_name || 'Total'}?`,
-      icon: 'question',
-      showCancelButton: true,
-      confirmButtonColor: '#10b981',
-      cancelButtonColor: '#94a3b8',
-      confirmButtonText: 'Ya, Proses',
-      cancelButtonText: 'Batal'
+      title: 'Konfirmasi Pesanan', text: `Proses pesanan untuk ${o.satdik_id} kelas ${o.class_name || 'Total'}?`, icon: 'question', showCancelButton: true, confirmButtonColor: '#10b981'
     });
 
     if (!result.isConfirmed) return;
 
     try {
       const finalPorsi = getPorsiMasak(o); 
-      const { error } = await supabase.from('orders').update({ 
-        status: 'Diproses',
-        porsi_masak: finalPorsi 
-      }).eq('id', o.id);
-      
+      const { error } = await supabase.from('orders').update({ status: 'Diproses', porsi_masak: finalPorsi }).eq('id', o.id);
       if (error) throw error;
       
-      Swal.fire({
-        icon: 'success',
-        title: 'Diproses!',
-        text: 'Pesanan berhasil dikonfirmasi.',
-        timer: 1500,
-        showConfirmButton: false
-      });
+      Swal.fire({ icon: 'success', title: 'Diproses!', timer: 1500, showConfirmButton: false });
       fetchData(); 
     } catch (error) {
-      Swal.fire({
-        icon: 'error',
-        title: 'Gagal',
-        text: "Gagal mengonfirmasi pesanan: " + error.message,
-        confirmButtonColor: '#f43f5e'
-      });
+      Swal.fire('Gagal', "Gagal mengonfirmasi pesanan: " + error.message, 'error');
     }
   };
 
   const handleConfirmAllFiltered = async () => {
     if (!isWeeklyLocked) {
-      return Swal.fire({
-        icon: 'warning',
-        title: 'Akses Terkunci',
-        text: 'Kunci form pesanan pekanan terlebih dahulu di Dashboard Dapur Utama!',
-        confirmButtonColor: '#f97316' 
-      });
+      return Swal.fire('Akses Terkunci', 'Kunci form pesanan pekanan terlebih dahulu di Dashboard Dapur Utama!', 'warning');
     }
 
     const pendingOrders = filteredOrders.filter(o => o.status === 'Menunggu' || !o.status);
-    if (pendingOrders.length === 0) {
-      return Swal.fire({
-        icon: 'info',
-        title: 'Sudah Selesai',
-        text: 'Semua pesanan sesuai filter Anda sudah dikonfirmasi!',
-        confirmButtonColor: '#3b82f6' 
-      });
-    }
+    if (pendingOrders.length === 0) return Swal.fire('Info', 'Semua pesanan sesuai filter Anda sudah dikonfirmasi!', 'info');
 
     const result = await Swal.fire({
-      title: 'Konfirmasi Massal',
-      text: `Anda akan mengonfirmasi ${pendingOrders.length} pesanan sekaligus. Porsi masak akan dihitung secara otomatis. Lanjutkan?`,
-      icon: 'question',
-      showCancelButton: true,
-      confirmButtonColor: '#10b981', 
-      cancelButtonColor: '#f43f5e', 
-      confirmButtonText: 'Ya, Proses Sekarang!',
-      cancelButtonText: 'Batal'
+      title: 'Konfirmasi Massal', text: `Anda akan mengonfirmasi ${pendingOrders.length} pesanan sekaligus. Lanjutkan?`, icon: 'question', showCancelButton: true, confirmButtonColor: '#10b981'
     });
 
     if (!result.isConfirmed) return;
 
     setLoading(true);
     try {
-      const payload = pendingOrders.map(o => ({
-        id: o.id,
-        porsi_masak: getPorsiMasak(o)
-      }));
-
-      const { error } = await supabase.rpc('confirm_bulk_orders', { 
-        p_orders: payload 
-      });
-
+      const payload = pendingOrders.map(o => ({ id: o.id, porsi_masak: getPorsiMasak(o) }));
+      const { error } = await supabase.rpc('confirm_bulk_orders', { p_orders: payload });
       if (error) throw error;
-      
-      Swal.fire({
-        icon: 'success',
-        title: 'Berhasil!',
-        text: 'Berhasil mengonfirmasi pesanan masal!',
-        timer: 2000,
-        showConfirmButton: false
-      });
-      
+      Swal.fire({ icon: 'success', title: 'Berhasil!', timer: 2000, showConfirmButton: false });
       fetchData();
     } catch (error) {
-      Swal.fire({
-        icon: 'error',
-        title: 'Gagal',
-        text: "Terjadi kesalahan: " + error.message,
-        confirmButtonColor: '#f43f5e'
-      });
+      Swal.fire('Gagal', "Terjadi kesalahan: " + error.message, 'error');
     } finally {
       setLoading(false);
     }
@@ -253,56 +211,30 @@ export default function PantryRekap() {
   const handleUpdateOrderByPantry = async (e) => {
     e.preventDefault();
     setSubmittingEdit(true);
-    
     try {
       const o = editModal.data;
       const originalOrder = orders.find(item => item.id === o.id);
-
       const originalNetto = originalOrder.is_edited_by_pantry ? originalOrder.original_netto : originalOrder.total_netto;
       const originalReq = originalOrder.is_edited_by_pantry ? originalOrder.original_request : (originalOrder.special_request || '');
 
-      // --- LOGIKA BARU: Hitung ulang porsi_masak agar tidak nyangkut di angka lama ---
-      let updatedPorsiMasak = o.total_netto; // Setelan standar: porsi masak = total murid/staf
-
-      // Cek apakah ini KB/RA Prasmanan agar efisiensi % tetap berlaku
+      let updatedPorsiMasak = o.total_netto; 
       const isKBorRA = o.satdik_id === 'Kelompok Bermain' || o.satdik_id === 'Raudhatul Athfal';
       const serveType = (o.serve_type || '').toLowerCase();
-      const isPrasmanan = serveType.includes('prasmanan') && !serveType.includes('box') && !serveType.includes('kotak');
+      const isPrasmanan = serveType.includes('prasmanan') && !serveType.includes('box') && !serveType.includes('kompensasi');
 
-      if (isKBorRA && isPrasmanan) {
-        updatedPorsiMasak = Math.ceil(o.total_netto * (kbRaPct / 100));
-      }
+      if (isKBorRA && isPrasmanan) updatedPorsiMasak = Math.ceil(o.total_netto * (kbRaPct / 100));
 
-      // Eksekusi update ke database, masukkan porsi_masak
       const { error } = await supabase.from('orders').update({
-        total_netto: o.total_netto,
-        porsi_masak: updatedPorsiMasak, // ⬅️ BARIS INI YANG MEMPERBAIKI BUG
-        special_request: o.special_request,
-        edit_reason: o.edit_reason,
-        is_edited_by_pantry: true,
-        original_netto: originalNetto,
-        original_request: originalReq
+        total_netto: o.total_netto, porsi_masak: updatedPorsiMasak, special_request: o.special_request, edit_reason: o.edit_reason,
+        is_edited_by_pantry: true, original_netto: originalNetto, original_request: originalReq
       }).eq('id', o.id);
 
       if (error) throw error;
-      
-      Swal.fire({
-        icon: 'success',
-        title: 'Revisi Tersimpan',
-        text: 'Pesanan berhasil disesuaikan! Notifikasi akan dikirim ke Wakasis.',
-        timer: 2500,
-        showConfirmButton: false
-      });
-      
+      Swal.fire({ icon: 'success', title: 'Revisi Tersimpan', timer: 2500, showConfirmButton: false });
       setEditModal({ isOpen: false, data: null });
       fetchData();
     } catch (error) {
-      Swal.fire({
-        icon: 'error',
-        title: 'Gagal Menyimpan',
-        text: "Gagal menyimpan revisi: " + error.message,
-        confirmButtonColor: '#f43f5e'
-      });
+      Swal.fire('Gagal', "Gagal menyimpan revisi: " + error.message, 'error');
     } finally {
       setSubmittingEdit(false);
     }
@@ -310,53 +242,21 @@ export default function PantryRekap() {
 
   const handleUnlockOrder = async (o) => {
     const result = await Swal.fire({
-      title: 'Buka Kunci Pesanan?',
-      text: `Pesanan kelas ${o.class_name || 'ini'} akan dikembalikan ke status "Menunggu" agar Wakasis bisa mengeditnya. Gembok form global juga akan otomatis dibuka.`,
-      icon: 'warning',
-      showCancelButton: true,
-      confirmButtonColor: '#f59e0b',
-      cancelButtonColor: '#94a3b8',
-      confirmButtonText: '🔓 Ya, Buka Akses',
-      cancelButtonText: 'Batal'
+      title: 'Buka Kunci Pesanan?', text: `Pesanan kelas akan dikembalikan ke status "Menunggu".`, icon: 'warning', showCancelButton: true, confirmButtonColor: '#f59e0b'
     });
-
     if (!result.isConfirmed) return;
 
     setLoading(true);
     try {
-      const { error: orderError } = await supabase
-        .from('orders')
-        .update({ status: 'Menunggu', porsi_masak: null })
-        .eq('id', o.id);
-      
-      if (orderError) throw orderError;
-
+      await supabase.from('orders').update({ status: 'Menunggu', porsi_masak: null }).eq('id', o.id);
       if (isWeeklyLocked) {
-        const { error: lockError } = await supabase
-          .from('order_locks')
-          .update({ is_weekly_locked: false })
-          .not('id', 'is', null);
-        
-        if (lockError) throw lockError;
+        await supabase.from('order_locks').update({ is_weekly_locked: false }).not('id', 'is', null);
         setIsWeeklyLocked(false);
       }
-
-      Swal.fire({
-        icon: 'success',
-        title: 'Akses Dibuka!',
-        text: 'Pesanan telah dikembalikan dan form Wakasis kembali aktif.',
-        timer: 2000,
-        showConfirmButton: false
-      });
-      
+      Swal.fire({ icon: 'success', title: 'Akses Dibuka!', timer: 2000, showConfirmButton: false });
       fetchData();
     } catch (error) {
-      Swal.fire({
-        icon: 'error',
-        title: 'Gagal',
-        text: "Terjadi kesalahan saat membuka kunci: " + error.message,
-        confirmButtonColor: '#f43f5e'
-      });
+      Swal.fire('Gagal', "Terjadi kesalahan: " + error.message, 'error');
     } finally {
       setLoading(false);
     }
@@ -373,67 +273,112 @@ export default function PantryRekap() {
     const targetOrders = orders.filter(o => {
       const isKBorRA = o.satdik_id === 'Kelompok Bermain' || o.satdik_id === 'Raudhatul Athfal';
       const serveType = (o.serve_type || '').toLowerCase();
-      const isPrasmanan = serveType.includes('prasmanan') && !serveType.includes('box') && !serveType.includes('kotak');
+      const isPrasmanan = serveType.includes('prasmanan') && !serveType.includes('box') && !serveType.includes('kompensasi');
       const inDateRange = o.order_date >= startDate && o.order_date <= endDate;
-      const isProcessed = o.status === 'Diproses'; 
-
-      return isKBorRA && isPrasmanan && inDateRange && isProcessed;
+      return isKBorRA && isPrasmanan && inDateRange && o.status === 'Diproses';
     });
 
-    if (targetOrders.length === 0) {
-      return Swal.fire('Info', 'Tidak ada pesanan KB/RA Prasmanan yang berstatus "Diproses" pada rentang tanggal tersebut.', 'info');
-    }
+    if (targetOrders.length === 0) return Swal.fire('Info', 'Tidak ada pesanan KB/RA Prasmanan yang berstatus "Diproses" pada rentang tersebut.', 'info');
 
-    const result = await Swal.fire({
-      title: 'Revisi Massal',
-      text: `Ditemukan ${targetOrders.length} kelas KB & RA. Porsi masak mereka akan dihitung ulang menjadi ${effValue}%. Lanjutkan?`,
-      icon: 'warning',
-      showCancelButton: true,
-      confirmButtonColor: '#6366f1',
-      cancelButtonColor: '#94a3b8',
-      confirmButtonText: 'Ya, Eksekusi Massal!'
-    });
-
+    const result = await Swal.fire({ title: 'Revisi Massal', text: `Ditemukan ${targetOrders.length} kelas KB & RA. Porsi masak akan direvisi. Lanjutkan?`, icon: 'warning', showCancelButton: true });
     if (!result.isConfirmed) return;
 
     setIsSubmittingBulk(true);
     try {
       const updatePromises = targetOrders.map(o => {
         const revisedNetto = Math.ceil((o.total_netto || 0) * (effValue / 100));
-        return supabase
-          .from('orders')
-          .update({ porsi_masak: revisedNetto })
-          .eq('id', o.id);
+        return supabase.from('orders').update({ porsi_masak: revisedNetto }).eq('id', o.id);
       });
-
       await Promise.all(updatePromises);
-
-      Swal.fire({
-        icon: 'success',
-        title: 'Sukses Sapu Bersih!',
-        text: `Efisiensi ${targetOrders.length} kelas berhasil direvisi secara serentak.`,
-        timer: 3000,
-        showConfirmButton: false
-      });
-      
+      Swal.fire({ icon: 'success', title: 'Sukses Sapu Bersih!', timer: 3000, showConfirmButton: false });
       setBulkEffModal({ isOpen: false, startDate: '', endDate: '', newEff: 80 });
       fetchData(); 
     } catch (error) {
-      Swal.fire('Gagal', 'Terjadi kesalahan saat revisi massal: ' + error.message, 'error');
+      Swal.fire('Gagal', 'Terjadi kesalahan: ' + error.message, 'error');
     } finally {
       setIsSubmittingBulk(false);
     }
   };
 
-  const handleExportExcel = () => {
-    if (orders.length === 0) {
-      return Swal.fire({
-        icon: 'info',
-        title: 'Data Kosong',
-        text: 'Tidak ada data untuk diekspor ke Excel.',
-        confirmButtonColor: '#3b82f6'
+  // --- LOGIKA BARU: FUNGSI SUNTIK KOMPENSASI MASSAL (Kecuali Kepegawaian) ---
+  const handleBulkInjectKompensasi = async () => {
+    if (!injectModal.targetDate) return Swal.fire('Error', 'Pilih tanggal kompensasi terlebih dahulu!', 'error');
+
+    setIsInjecting(true);
+    try {
+      // 1. Ambil pesanan asli di tanggal tersebut (Kecuali Kompensasi DAN Kecualikan KEPEGAWAIAN)
+      const { data: baseOrders, error: fetchErr } = await supabase
+        .from('orders')
+        .select('*')
+        .eq('order_date', injectModal.targetDate)
+        .neq('serve_type', 'Snack Box Kompensasi')
+        .neq('satdik_id', 'KEPEGAWAIAN'); // 🌟 Staf/Pegawai otomatis disaring & tidak ikut disuntik
+        
+      if (fetchErr) throw fetchErr;
+
+      if (!baseOrders || baseOrders.length === 0) {
+        Swal.fire('Info', 'Tidak ada pesanan reguler siswa di tanggal tersebut untuk digandakan.', 'info');
+        setIsInjecting(false);
+        return;
+      }
+
+      // 2. Pengecekan Duplikasi
+      const { data: existingKompensasi } = await supabase
+        .from('orders')
+        .select('id')
+        .eq('order_date', injectModal.targetDate)
+        .eq('serve_type', 'Snack Box Kompensasi');
+
+      if (existingKompensasi && existingKompensasi.length > 0) {
+         const proceed = await Swal.fire({
+           title: 'Peringatan Duplikasi',
+           text: `Sudah ada ${existingKompensasi.length} baris kompensasi siswa di tanggal ini. Tetap lanjutkan suntik ulang?`,
+           icon: 'warning',
+           showCancelButton: true,
+           confirmButtonText: 'Ya, Suntik Paksa'
+         });
+         if (!proceed.isConfirmed) {
+           setIsInjecting(false);
+           return;
+         }
+      }
+
+      // 3. Gandakan Data Siswa Saja (Bypass ID agar di-generate otomatis oleh Supabase)
+      const payloads = baseOrders.map(o => {
+        const { id, created_at, ...rest } = o;
+        return {
+          ...rest,
+          serve_type: 'Snack Box Kompensasi',
+          special_request: 'Kompensasi PJJ (Otomatis)',
+          status: 'Diproses', // Otomatis siap QC
+          porsi_masak: o.total_netto // Porsi 100% untuk siswa
+        };
       });
+
+      // 4. Masukkan ke Database
+      const { error: insertErr } = await supabase.from('orders').insert(payloads);
+      if (insertErr) throw insertErr;
+
+      Swal.fire({
+        icon: 'success',
+        title: 'Suntik Kompensasi Siswa Berhasil!',
+        text: `${payloads.length} kelas siswa berhasil ditambahkan jatah Snack Box Kompensasi (Kepegawaian aman).`,
+        timer: 3500,
+        showConfirmButton: false
+      });
+
+      setInjectModal({ isOpen: false, targetDate: '' });
+      fetchData();
+
+    } catch (error) {
+      Swal.fire('Gagal', 'Terjadi kesalahan saat menyuntik data: ' + error.message, 'error');
+    } finally {
+      setIsInjecting(false);
     }
+  };
+
+  const handleExportExcel = () => {
+    if (orders.length === 0) return Swal.fire('Data Kosong', 'Tidak ada data untuk diekspor', 'info');
     
     const excelData = orders.map((o, index) => {
       const dataNetto = o.is_edited_by_pantry ? o.original_netto : o.total_netto;
@@ -443,12 +388,9 @@ export default function PantryRekap() {
 
       return {
         'No': index + 1, 'Tanggal': o.order_date, 'Unit': o.satdik_id, 'Kelas': o.class_name || '-',
-        'Keterangan Absensi': keteranganSiswa,
-        'Porsi Asli (Siswa)': o.total_netto, 
-        'Porsi Masak (Dapur)': getPorsiMasak(o), 
-        'Penyajian': o.serve_type, 
-        'Catatan Khusus': o.special_request || '-', 
-        'Status': o.status
+        'Keterangan Absensi': keteranganSiswa, 'Porsi Asli (Siswa)': o.total_netto, 
+        'Porsi Masak (Dapur)': getPorsiMasak(o), 'Penyajian': o.serve_type, 
+        'Catatan Khusus': o.special_request || '-', 'Status': o.status
       };
     });
     
@@ -461,8 +403,7 @@ export default function PantryRekap() {
 
   const formatTanggalIndo = (tgl) => {
     if (!tgl) return '';
-    const dateObj = new Date(tgl + 'T00:00:00'); 
-    return dateObj.toLocaleDateString('id-ID', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
+    return new Date(tgl + 'T00:00:00').toLocaleDateString('id-ID', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
   };
 
   return (
@@ -522,7 +463,8 @@ export default function PantryRekap() {
                               <span className="bg-rose-100 text-rose-700 px-2 py-1 rounded-lg w-fit">🍲 Prasmanan: {porsi.PrasmananVendor} Porsi</span>
                             )
                           )}
-                          {porsi.Box > 0 && <span className="bg-amber-100 text-amber-700 px-2 py-1 rounded-lg w-fit">📦 Box: {porsi.Box} Porsi</span>}
+                          {porsi.Box > 0 && <span className="bg-amber-100 text-amber-700 px-2 py-1 rounded-lg w-fit">📦 Box Reguler: {porsi.Box} Porsi</span>}
+                          {porsi.Kompensasi > 0 && <span className="bg-purple-100 text-purple-700 px-2 py-1 rounded-lg w-fit border border-purple-200">🎁 Kompensasi: {porsi.Kompensasi} Box</span>}
                         </div>
                       </div>
                     );
@@ -563,53 +505,63 @@ export default function PantryRekap() {
             </span>
           </div>
 
-          {/* --- BAGIAN BARU: AGENDA & REQUEST EKSTRA MENDATANG (PERSIAPAN JAUH-JAUH HARI) --- */}
           <div className="bg-slate-50 p-6 rounded-[2rem] border border-slate-200 shadow-sm">
-            <h3 className="text-xs font-extrabold text-slate-400 uppercase tracking-widest mb-4 border-b border-slate-200 pb-3 flex items-center gap-2">
-              <span>🤝</span> Agenda & Request Ekstra Mendatang (Persiapan Pantry & Dapur)
-            </h3>
-            
-            {upcomingExtras.length > 0 ? (
-              <div className="space-y-4 max-h-[400px] overflow-y-auto pr-2">
-                {upcomingExtras.map((extra) => {
-                  const isToday = extra.record_date === today;
-                  return (
-                    <div key={extra.id} className={`p-4 rounded-2xl border transition-all ${isToday ? 'bg-cyan-50 border-cyan-200 shadow-sm' : 'bg-white border-slate-200'}`}>
-                      <div className="flex justify-between items-center mb-2 pb-2 border-b border-slate-100">
-                        <span className={`text-[10px] font-black px-2.5 py-1 rounded-lg ${isToday ? 'bg-cyan-600 text-white' : 'bg-slate-800 text-white'}`}>
-                          {isToday ? '🔥 HARI INI' : `📅 Tgl: ${extra.record_date}`}
-                        </span>
-                        <span className="text-[10px] font-bold text-slate-600">Tamu VIP: {extra.tamu || 0} | Pekerja: {extra.pekerja_lepas || 0}</span>
+            {/* --- AGENDA & REQUEST EKSTRA MENDATANG --- */}
+            <div className="bg-slate-50 p-6 rounded-[2rem] border border-slate-200 shadow-sm">
+              <h3 className="text-xs font-extrabold text-slate-400 uppercase tracking-widest mb-4 border-b border-slate-200 pb-3 flex items-center gap-2">
+                <span>🤝</span> Agenda & Request Ekstra Mendatang (Persiapan Pantry & Dapur)
+              </h3>
+              
+              {upcomingExtras.length > 0 ? (
+                <div className="space-y-4 max-h-[400px] overflow-y-auto pr-2">
+                  {upcomingExtras.map((extra) => {
+                    const isToday = extra.record_date === today;
+                    return (
+                      <div key={extra.id} className={`p-4 rounded-2xl border transition-all ${isToday ? 'bg-cyan-50 border-cyan-200 shadow-sm' : 'bg-white border-slate-200'}`}>
+                        <div className="flex justify-between items-center mb-2 pb-2 border-b border-slate-100">
+                          <span className={`text-[10px] font-black px-2.5 py-1 rounded-lg ${isToday ? 'bg-cyan-600 text-white' : 'bg-slate-800 text-white'}`}>
+                            {isToday ? '🔥 HARI INI' : `📅 Tgl: ${extra.record_date}`}
+                          </span>
+                          <span className="text-[10px] font-bold text-slate-600">Tamu VIP: {extra.tamu || 0} | Pekerja: {extra.pekerja_lepas || 0}</span>
+                        </div>
+                        <p className="text-sm font-bold text-slate-700 whitespace-pre-wrap">{extra.snack_request || 'Tidak ada instruksi khusus.'}</p>
                       </div>
-                      <p className="text-sm font-bold text-slate-700 whitespace-pre-wrap">{extra.snack_request || 'Tidak ada instruksi khusus.'}</p>
-                    </div>
-                  );
-                })}
-              </div>
-            ) : (
-              <p className="text-sm text-slate-400 italic">Tidak ada agenda tamu/rapat mendatang yang terjadwal.</p>
-            )}
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            {extraData.snack_request && (
-              <div className="bg-amber-50 p-6 rounded-2xl border border-amber-200 shadow-sm flex items-start gap-4">
-                <span className="text-3xl">☕</span>
-                <div className="flex-1">
-                  <p className="text-[10px] font-extrabold text-amber-500 uppercase tracking-widest mb-1">Request Spesial Hari Ini (Tamu & Rapat)</p>
-                  <p className="text-amber-900 font-medium whitespace-pre-wrap text-sm leading-relaxed">{extraData.snack_request}</p>
+                    );
+                  })}
                 </div>
-              </div>
-            )}
-            {extraData.pegawai_izin_notes && (
-              <div className="bg-rose-50 p-6 rounded-2xl border border-rose-200 shadow-sm flex items-start gap-4">
+              ) : (
+                <p className="text-sm text-slate-400 italic">Tidak ada agenda tamu/rapat mendatang yang terjadwal.</p>
+              )}
+            </div>
+
+            {/* --- KOTAK INFORMASI TAMBAHAN & RINCIAN PORSI DITAHAN HRD (SINKRON DENGAN PRAMUBAKTI) --- */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+              {extraData.snack_request && (
+                <div className="bg-amber-50 p-6 rounded-2xl border border-amber-200 shadow-sm flex items-start gap-4">
+                  <span className="text-3xl">☕</span>
+                  <div className="flex-1">
+                    <p className="text-[10px] font-extrabold text-amber-500 uppercase tracking-widest mb-1">Request Spesial Hari Ini (Tamu & Rapat)</p>
+                    <p className="text-amber-900 font-medium whitespace-pre-wrap text-sm leading-relaxed">{extraData.snack_request}</p>
+                  </div>
+                </div>
+              )}
+              
+              {/* 🌟 KOTAK INI YANG SEBELUMNYA TIDAK MUNCUL DI REKAP HARIAN */}
+              <div className="bg-rose-50 p-6 rounded-2xl border border-rose-200 shadow-sm flex items-start gap-4 md:col-span-2">
                 <span className="text-3xl">📋</span>
                 <div className="flex-1">
-                  <p className="text-[10px] font-extrabold text-rose-500 uppercase tracking-widest mb-1">Catatan Staf Izin / Cuti (Ditahan)</p>
-                  <p className="text-rose-900 font-medium whitespace-pre-wrap text-sm leading-relaxed">{extraData.pegawai_izin_notes}</p>
+                  <div className="flex justify-between items-center mb-1">
+                    <p className="text-[10px] font-extrabold text-rose-500 uppercase tracking-widest">Porsi Ditahan (HRD) - Rincian Staf Izin / Tidak Hadir</p>
+                    <span className="bg-rose-500 text-white text-xs font-black px-2.5 py-0.5 rounded-full shadow-sm">
+                      {extraData.pegawai_izin || 0} Porsi Cadangan
+                    </span>
+                  </div>
+                  <p className="text-rose-900 font-medium whitespace-pre-wrap text-sm leading-relaxed bg-white/60 p-4 rounded-xl border border-rose-100 mt-2">
+                    {extraData.pegawai_izin_notes || 'Belum ada rincian catatan ketidakhadiran staf yang diinput oleh Kepegawaian untuk hari ini.'}
+                  </p>
                 </div>
               </div>
-            )}
+            </div>
           </div>
         </div>
       )}
@@ -621,6 +573,15 @@ export default function PantryRekap() {
             <h3 className="text-xl font-bold text-slate-800 flex items-center gap-2"><span>📅</span> Proyeksi Pesanan Pekanan</h3>
             
             <div className="flex flex-wrap items-center gap-3 w-full md:w-auto">
+              
+              {/* TOMBOL BARU: SUNTIK KOMPENSASI */}
+              <button 
+                onClick={() => setInjectModal({ isOpen: true, targetDate: filterDate || today })}
+                className="px-5 py-2.5 font-bold text-sm rounded-xl shadow-md transition-all flex items-center gap-2 bg-amber-500 hover:bg-amber-600 text-white shadow-amber-500/30 active:scale-95 flex-1 md:flex-none justify-center"
+              >
+                🎁 Suntik Kompensasi
+              </button>
+
               <button 
                 onClick={() => setBulkEffModal({ isOpen: true, startDate: filterDate || today, endDate: '', newEff: kbRaPct })}
                 className="px-5 py-2.5 font-bold text-sm rounded-xl shadow-md transition-all flex items-center gap-2 bg-indigo-500 hover:bg-indigo-600 text-white shadow-indigo-500/30 active:scale-95 flex-1 md:flex-none justify-center"
@@ -637,6 +598,7 @@ export default function PantryRekap() {
               </button>
             </div>
           </div>
+
           {!isWeeklyLocked && !loading && (
             <div className="mb-6 bg-amber-50 border border-amber-200 p-4 rounded-2xl flex items-center gap-4 shadow-sm animate-pulse">
               <span className="text-3xl">⚠️</span>
@@ -692,82 +654,44 @@ export default function PantryRekap() {
                               <span className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-rose-50 text-rose-600 font-bold rounded-xl text-xs border border-rose-100 shadow-sm">
                                 <span className="text-base">🍲</span> {porsiMasak} Porsi Masak
                               </span>
-                              
                               <div className="flex items-center gap-1 mt-0.5">
                                 {missing > 0 ? (
-                                  <span className="text-[10px] font-bold text-rose-500 bg-rose-50 px-2 py-0.5 rounded border border-rose-100">
-                                    {missing} Absen ({dataNetto}/{dbTotal})
-                                  </span>
+                                  <span className="text-[10px] font-bold text-rose-500 bg-rose-50 px-2 py-0.5 rounded border border-rose-100">{missing} Absen ({dataNetto}/{dbTotal})</span>
                                 ) : (
-                                  <span className="text-[10px] font-bold text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-100">
-                                    ✅ Full ({dbTotal})
-                                  </span>
+                                  <span className="text-[10px] font-bold text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-100">✅ Full ({dbTotal})</span>
                                 )}
-                                {isDiscounted && (
-                                  <span className="text-[9px] font-bold text-indigo-400 border-l border-slate-200 pl-1.5 ml-1">
-                                    Efisiensi: {porsiMasak}
-                                  </span>
-                                )}
+                                {isDiscounted && <span className="text-[9px] font-bold text-indigo-400 border-l border-slate-200 pl-1.5 ml-1">Efisiensi: {porsiMasak}</span>}
                               </div>
                             </div>
                           ) : (
                             <div className="flex flex-col items-start gap-1">
-                              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-amber-50 text-amber-600 font-bold rounded-xl text-xs border border-amber-100 shadow-sm">
-                                <span className="text-base">📦</span> {o.total_netto} Porsi Box
+                              <span className={`inline-flex items-center gap-1.5 px-3 py-1.5 font-bold rounded-xl text-xs border shadow-sm ${o.serve_type === 'Snack Box Kompensasi' ? 'bg-purple-50 text-purple-700 border-purple-200' : 'bg-amber-50 text-amber-600 border-amber-100'}`}>
+                                <span className="text-base">{o.serve_type === 'Snack Box Kompensasi' ? '🎁' : '📦'}</span> {o.total_netto} Porsi Box
                               </span>
-                              
                               <div className="flex items-center gap-1 mt-0.5">
                                 {missing > 0 ? (
-                                  <span className="text-[10px] font-bold text-rose-500 bg-rose-50 px-2 py-0.5 rounded border border-rose-100">
-                                    {missing} Absen ({dataNetto}/{dbTotal})
-                                  </span>
+                                  <span className="text-[10px] font-bold text-rose-500 bg-rose-50 px-2 py-0.5 rounded border border-rose-100">{missing} Absen ({dataNetto}/{dbTotal})</span>
                                 ) : (
-                                  <span className="text-[10px] font-bold text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-100">
-                                    ✅ Full ({dbTotal})
-                                  </span>
+                                  <span className="text-[10px] font-bold text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-100">✅ Full ({dbTotal})</span>
                                 )}
                               </div>
                             </div>
                           )}
                           
                           {o.special_request && o.special_request !== 'Menu Standar' && (
-                            <p className="mt-2 text-[11px] font-bold text-rose-500 bg-rose-50 px-2 py-1 rounded-md inline-block border border-rose-100">
-                              ⚠️ {o.special_request}
-                            </p>
+                            <p className="mt-2 text-[11px] font-bold text-rose-500 bg-rose-50 px-2 py-1 rounded-md inline-block border border-rose-100">⚠️ {o.special_request}</p>
                           )}
                         </td>
                         <td className="p-4 text-right align-top">
                           {!o.status || o.status === 'Menunggu' ? (
                             <div className="flex items-center justify-end gap-2">
-                              <button 
-                                onClick={() => setEditModal({ isOpen: true, data: { ...o, edit_reason: o.edit_reason || '' } })}
-                                className="w-9 h-9 flex items-center justify-center bg-white border border-slate-200 hover:border-amber-500 hover:bg-amber-50 text-slate-400 hover:text-amber-600 rounded-lg transition-all shadow-sm"
-                                title="Revisi Pesanan Wakasis"
-                              >
-                                ✏️
-                              </button>
-
-                              <button 
-                                onClick={() => handleConfirmOrder(o)} 
-                                disabled={!isWeeklyLocked}
-                                className={`px-4 py-2 font-bold text-xs rounded-lg transition-all shadow-sm ${!isWeeklyLocked ? 'bg-slate-100 border border-slate-200 text-slate-400 cursor-not-allowed' : 'bg-white border border-slate-200 hover:border-emerald-500 hover:bg-emerald-50 hover:text-emerald-600 text-slate-600'}`}
-                              >
-                                Proses ➡️
-                              </button>
+                              <button onClick={() => setEditModal({ isOpen: true, data: { ...o, edit_reason: o.edit_reason || '' } })} className="w-9 h-9 flex items-center justify-center bg-white border border-slate-200 hover:border-amber-500 hover:bg-amber-50 text-slate-400 hover:text-amber-600 rounded-lg transition-all shadow-sm" title="Revisi">✏️</button>
+                              <button onClick={() => handleConfirmOrder(o)} disabled={!isWeeklyLocked} className={`px-4 py-2 font-bold text-xs rounded-lg transition-all shadow-sm ${!isWeeklyLocked ? 'bg-slate-100 border border-slate-200 text-slate-400 cursor-not-allowed' : 'bg-white border border-slate-200 hover:border-emerald-500 hover:bg-emerald-50 hover:text-emerald-600 text-slate-600'}`}>Proses ➡️</button>
                             </div>
                           ) : (
                             <div className="flex flex-col items-end gap-2">
-                              <span className="inline-flex items-center gap-1 px-3 py-1.5 bg-emerald-100 text-emerald-700 font-bold rounded-lg text-[10px] uppercase tracking-wider shadow-sm border border-emerald-200">
-                                ✅ {o.status}
-                              </span>
-                                                            
-                              <button 
-                                onClick={() => handleUnlockOrder(o)}
-                                className="px-3 py-1.5 bg-rose-50 hover:bg-rose-500 border border-rose-200 text-rose-600 hover:text-white font-bold text-[10px] uppercase tracking-wider rounded-lg transition-all shadow-sm flex items-center gap-1"
-                                title="Buka kembali akses edit untuk Wakasis"
-                              >
-                                🔓 Buka Akses
-                              </button>
+                              <span className="inline-flex items-center gap-1 px-3 py-1.5 bg-emerald-100 text-emerald-700 font-bold rounded-lg text-[10px] uppercase tracking-wider shadow-sm border border-emerald-200">✅ {o.status}</span>
+                              <button onClick={() => handleUnlockOrder(o)} className="px-3 py-1.5 bg-rose-50 hover:bg-rose-500 border border-rose-200 text-rose-600 hover:text-white font-bold text-[10px] uppercase tracking-wider rounded-lg transition-all shadow-sm flex items-center gap-1" title="Buka Akses">🔓 Buka Akses</button>
                             </div>
                           )}
                         </td>
@@ -801,35 +725,39 @@ export default function PantryRekap() {
         </div>
       )}
 
-      {/* --- MODAL REVISI EFISIENSI MASSAL --- */}
+      {/* --- MODAL SUNTIK KOMPENSASI --- */}
+      {injectModal.isOpen && (
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center z-50 p-4 animate-fade-in">
+          <div className="bg-white rounded-[2rem] w-full max-w-md overflow-hidden shadow-2xl border border-white/20 p-6">
+            <h3 className="text-xl font-black text-slate-800 mb-2 flex items-center gap-2"><span>🎁</span> Suntik Kompensasi PJJ</h3>
+            <p className="text-sm font-medium text-slate-500 mb-6 leading-relaxed">Gandakan otomatis pesanan Wakasis menjadi <b className="text-amber-600">Snack Box Kompensasi</b> untuk tanggal terpilih secara serentak.</p>
+
+            <label className="block text-[10px] font-extrabold text-slate-400 uppercase tracking-widest mb-2">Tanggal Kompensasi</label>
+            <input type="date" value={injectModal.targetDate} onChange={e => setInjectModal({...injectModal, targetDate: e.target.value})} className="w-full px-4 py-3 mb-6 bg-slate-50 border border-slate-200 rounded-xl font-bold text-slate-700 outline-none focus:ring-2 focus:ring-amber-500" />
+
+            <div className="flex gap-3">
+              <button onClick={() => setInjectModal({ isOpen: false, targetDate: '' })} className="flex-1 py-3 bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold text-sm rounded-xl transition">Batal</button>
+              <button onClick={handleBulkInjectKompensasi} disabled={isInjecting} className="flex-1 py-3 bg-amber-500 hover:bg-amber-600 text-white font-bold text-sm rounded-xl shadow-md shadow-amber-500/30 transition active:scale-95 flex items-center justify-center gap-2">
+                {isInjecting ? 'Menyuntik Data...' : '🚀 Gandakan Pesanan'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {bulkEffModal.isOpen && (
         <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center z-50 p-4 animate-fade-in">
           <div className="bg-white rounded-[2rem] w-full max-w-md overflow-hidden shadow-2xl border border-white/20 p-6">
             <h3 className="text-xl font-black text-slate-800 mb-2 flex items-center gap-2"><span>⚙️</span> Revisi Efisiensi Massal</h3>
-            <p className="text-sm font-medium text-slate-500 mb-6 leading-relaxed">Ubah persentase porsi masak untuk seluruh kelas <b className="text-indigo-600">KB & RA (Prasmanan)</b> yang sudah diproses secara serentak.</p>
-
-            <div className="grid grid-cols-2 gap-4 mb-4">
-              <div>
-                <label className="block text-[10px] font-extrabold text-slate-400 uppercase tracking-widest mb-2">Mulai Tgl</label>
-                <input type="date" value={bulkEffModal.startDate} onChange={e => setBulkEffModal({...bulkEffModal, startDate: e.target.value})} className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl font-bold text-slate-700 outline-none focus:ring-2 focus:ring-indigo-500" />
-              </div>
-              <div>
-                <label className="block text-[10px] font-extrabold text-slate-400 uppercase tracking-widest mb-2">Sampai Tgl</label>
-                <input type="date" value={bulkEffModal.endDate} onChange={e => setBulkEffModal({...bulkEffModal, endDate: e.target.value})} className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl font-bold text-slate-700 outline-none focus:ring-2 focus:ring-indigo-500" />
-              </div>
+            <div className="grid grid-cols-2 gap-4 mb-4 mt-6">
+              <div><label className="block text-[10px] font-extrabold text-slate-400 uppercase tracking-widest mb-2">Mulai Tgl</label><input type="date" value={bulkEffModal.startDate} onChange={e => setBulkEffModal({...bulkEffModal, startDate: e.target.value})} className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl font-bold text-slate-700 outline-none focus:ring-2 focus:ring-indigo-500" /></div>
+              <div><label className="block text-[10px] font-extrabold text-slate-400 uppercase tracking-widest mb-2">Sampai Tgl</label><input type="date" value={bulkEffModal.endDate} onChange={e => setBulkEffModal({...bulkEffModal, endDate: e.target.value})} className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl font-bold text-slate-700 outline-none focus:ring-2 focus:ring-indigo-500" /></div>
             </div>
-
             <label className="block text-[10px] font-extrabold text-slate-400 uppercase tracking-widest mb-2">Persentase Efisiensi Baru</label>
             <div className="flex items-center gap-3 mb-8 bg-slate-50 px-4 py-3 border border-slate-200 rounded-xl focus-within:ring-2 focus-within:ring-indigo-500 transition">
-                <input
-                  type="number" min="1" max="100"
-                  value={bulkEffModal.newEff}
-                  onChange={(e) => setBulkEffModal({...bulkEffModal, newEff: e.target.value})}
-                  className="w-full bg-transparent font-black text-3xl text-indigo-700 outline-none text-center"
-                />
+                <input type="number" min="1" max="100" value={bulkEffModal.newEff} onChange={(e) => setBulkEffModal({...bulkEffModal, newEff: e.target.value})} className="w-full bg-transparent font-black text-3xl text-indigo-700 outline-none text-center" />
                 <span className="text-xl font-black text-slate-400">%</span>
             </div>
-
             <div className="flex gap-3">
               <button onClick={() => setBulkEffModal({ isOpen: false, startDate: '', endDate: '', newEff: 80 })} className="flex-1 py-3 bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold text-sm rounded-xl transition">Batal</button>
               <button onClick={handleBulkUpdateEfisiensi} disabled={isSubmittingBulk} className="flex-1 py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm rounded-xl shadow-md shadow-indigo-600/30 transition active:scale-95 flex items-center justify-center gap-2">
@@ -840,64 +768,35 @@ export default function PantryRekap() {
         </div>
       )}
       
-      {/* --- MODAL EDIT DARURAT (OLEH PANTRY) --- */}
       {editModal.isOpen && editModal.data && (
         <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center z-50 p-4 animate-fade-in">
           <div className="bg-white rounded-[2rem] w-full max-w-md overflow-hidden shadow-2xl border border-white/20">
-            
             <div className="p-6 bg-amber-500 text-white">
-              <h3 className="text-xl font-black uppercase tracking-widest flex justify-between items-center">
-                ✏️ Revisi Pesanan
-                <button onClick={() => setEditModal({isOpen: false, data: null})} className="text-amber-200 hover:text-white transition">✕</button>
-              </h3>
+              <h3 className="text-xl font-black uppercase tracking-widest flex justify-between items-center">✏️ Revisi Pesanan <button onClick={() => setEditModal({isOpen: false, data: null})} className="text-amber-200 hover:text-white transition">✕</button></h3>
               <p className="text-sm font-medium mt-1">Kelas: <span className="font-bold bg-white/20 px-2 py-0.5 rounded">{editModal.data.class_name}</span> | Tgl: {formatTanggalIndo(editModal.data.order_date)}</p>
             </div>
-
             <form onSubmit={handleUpdateOrderByPantry} className="p-8 space-y-5">
               <div>
                 <label className="block text-xs font-extrabold text-slate-400 uppercase tracking-widest mb-2">Total Porsi (Siswa)</label>
-                <input 
-                  type="number" min="0" required
-                  value={editModal.data.total_netto} 
-                  onChange={(e) => setEditModal({ ...editModal, data: { ...editModal.data, total_netto: parseInt(e.target.value) || 0 } })}
-                  className="w-full text-center text-4xl font-black px-4 py-4 bg-slate-50 border border-slate-200 rounded-2xl outline-none focus:ring-4 focus:ring-amber-500/20 text-slate-800 transition" 
-                />
+                <input type="number" min="0" required value={editModal.data.total_netto} onChange={(e) => setEditModal({ ...editModal, data: { ...editModal.data, total_netto: parseInt(e.target.value) || 0 } })} className="w-full text-center text-4xl font-black px-4 py-4 bg-slate-50 border border-slate-200 rounded-2xl outline-none focus:ring-4 focus:ring-amber-500/20 text-slate-800 transition" />
               </div>
-
               <div>
                 <label className="block text-xs font-extrabold text-slate-400 uppercase tracking-widest mb-2">Catatan Khusus</label>
-                <input 
-                  type="text" 
-                  value={editModal.data.special_request || ''} 
-                  onChange={(e) => setEditModal({ ...editModal, data: { ...editModal.data, special_request: e.target.value } })}
-                  className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl font-bold text-sm text-slate-700 outline-none focus:ring-2 focus:ring-amber-500 transition"
-                />
+                <input type="text" value={editModal.data.special_request || ''} onChange={(e) => setEditModal({ ...editModal, data: { ...editModal.data, special_request: e.target.value } })} className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl font-bold text-sm text-slate-700 outline-none focus:ring-2 focus:ring-amber-500 transition" />
               </div>
-
               <div className="bg-rose-50 p-4 rounded-xl border border-rose-100">
                 <label className="block text-[10px] font-extrabold text-rose-500 uppercase tracking-widest mb-2">Alasan Revisi (Wajib)*</label>
-                <textarea 
-                  required rows="2"
-                  value={editModal.data.edit_reason || ''} 
-                  onChange={(e) => setEditModal({ ...editModal, data: { ...editModal.data, edit_reason: e.target.value } })}
-                  placeholder="Contoh: Menu ditolak karena bahan habis..."
-                  className="w-full px-4 py-3 bg-white border border-rose-200 rounded-xl font-bold text-sm text-slate-700 outline-none focus:ring-2 focus:ring-rose-500 transition resize-none"
-                ></textarea>
+                <textarea required rows="2" value={editModal.data.edit_reason || ''} onChange={(e) => setEditModal({ ...editModal, data: { ...editModal.data, edit_reason: e.target.value } })} placeholder="Contoh: Menu ditolak karena bahan habis..." className="w-full px-4 py-3 bg-white border border-rose-200 rounded-xl font-bold text-sm text-slate-700 outline-none focus:ring-2 focus:ring-rose-500 transition resize-none"></textarea>
                 <p className="text-[9px] text-rose-500 font-bold mt-2 leading-tight">Wakasis akan melihat alasan ini di riwayat pesanan mereka.</p>
               </div>
-
               <div className="flex gap-3 pt-4 border-t border-slate-100 mt-6">
                 <button type="button" onClick={() => setEditModal({isOpen: false, data: null})} className="flex-1 py-3 bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold text-sm rounded-xl transition">Batal</button>
-                <button type="submit" disabled={submittingEdit} className="flex-1 py-3 bg-amber-500 hover:bg-amber-600 text-white font-bold text-sm rounded-xl shadow-md shadow-amber-500/30 transition active:scale-95">
-                  {submittingEdit ? "Menyimpan..." : "💾 Simpan Revisi"}
-                </button>
+                <button type="submit" disabled={submittingEdit} className="flex-1 py-3 bg-amber-500 hover:bg-amber-600 text-white font-bold text-sm rounded-xl shadow-md shadow-amber-500/30 transition active:scale-95">{submittingEdit ? "Menyimpan..." : "💾 Simpan Revisi"}</button>
               </div>
             </form>
-
           </div>
         </div>
       )}
-
     </PantryLayout>
   );
 }

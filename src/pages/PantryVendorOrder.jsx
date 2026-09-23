@@ -9,7 +9,7 @@ export default function PantryVendorOrder() {
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
   
-  const [calcResult, setCalcResult] = useState({ box: 0, prasmanan: 0, total: 0 });
+  const [calcResult, setCalcResult] = useState({ box: 0, prasmanan: 0, kompensasi: 0, total: 0 });
   const [dailyResults, setDailyResults] = useState({}); 
   const [messageFormat, setMessageFormat] = useState('');
   const [loading, setLoading] = useState(false);
@@ -50,16 +50,15 @@ export default function PantryVendorOrder() {
       
       let sumBoxOverall = 0;
       let sumPrasmananOverall = 0;
+      let sumKompensasiOverall = 0;
       let tempDaily = {}; 
       let unprocessedDates = new Set();
 
       if (orders && mappings) {
         orders.forEach(order => {
-          // --- REVISI LOGIKA PENCARI MATCHING (SINKRON DENGAN DATABASE & KEPEGAWAIAN) ---
         let matchedRule = mappings.find(m => m.target_type === 'Kelas Spesifik' && m.target_value === order.class_name);
         
         if (!matchedRule) {
-          // Tangani khusus jika data order berasal dari Kepegawaian (dicocokkan dengan target 'Pusat' atau 'Grup Pegawai')
           let searchSatdik = order.satdik_id;
           if (searchSatdik === 'KEPEGAWAIAN') {
             matchedRule = mappings.find(m => (m.target_type === 'Unit Pendidikan' || m.target_type === 'Grup Pegawai') && (m.target_value === 'Pusat' || m.target_value.toLowerCase().includes('pegawai')));
@@ -67,7 +66,6 @@ export default function PantryVendorOrder() {
             matchedRule = mappings.find(m => m.target_type === 'Unit Pendidikan' && m.target_value === searchSatdik);
           }
         }
-        // -------------------------------------------------------------------------------
 
           if (matchedRule && matchedRule.vendor_id === selectedVendor) {
             
@@ -79,38 +77,28 @@ export default function PantryVendorOrder() {
             
             if (!tempDaily[tgl]) {
               tempDaily[tgl] = { 
-                box: 0, prasmanan: 0, total: 0, 
-                pegawai: 0, rendah: 0, tinggi: 0,
-                satdik: {}, groupedNotes: {} // 🌟 Menggunakan object cerdas untuk grouping
+                box: 0, prasmanan: 0, kompensasi: 0, total: 0, 
+                pegawai: 0, rendah: 0, tinggi: 0, kompensasi_price: 0,
+                satdik: {}, groupedNotes: {} 
               };
             }
             const satdikName = order.satdik_id || 'Umum';
             if (!tempDaily[tgl].satdik[satdikName]) {
-              tempDaily[tgl].satdik[satdikName] = { box: 0, prasmanan: 0 };
+              tempDaily[tgl].satdik[satdikName] = { box: 0, prasmanan: 0, kompensasi: 0 };
             }
 
             const tipe = (order.serve_type || '').toLowerCase();
             const netto = order.porsi_masak != null ? order.porsi_masak : (order.total_netto || 0);
 
-            // --- LOGIKA BARU: Grouping Catatan Khusus agar Elegan & Tidak Repetitif ---
-            const notes = (order.special_request || order.catatan || '').trim();
-            if (notes !== '' && notes !== 'Libur' && notes !== 'Menu Standar') {
-              const targetName = order.class_name || 'Umum';
-              
-              if (!tempDaily[tgl].groupedNotes[notes]) {
-                tempDaily[tgl].groupedNotes[notes] = {};
-              }
-              if (!tempDaily[tgl].groupedNotes[notes][satdikName]) {
-                tempDaily[tgl].groupedNotes[notes][satdikName] = [];
-              }
-              // Kumpulkan nama kelas ke dalam kelompok teks catatannya
-              tempDaily[tgl].groupedNotes[notes][satdikName].push(targetName);
-            }
-            // -------------------------------------------------------------------------
-            
-            // 1. Catat Format Penyajian (Box/Prasmanan) untuk kebutuhan Dapur & Vendor
-            const isBox = tipe.includes('box') || tipe.includes('kotak');
-            if (isBox) {
+            // --- FILTER KATEGORI PENYAJIAN ---
+            const isKompensasi = tipe.includes('kompensasi');
+            const isBox = (tipe.includes('box') || tipe.includes('kotak')) && !isKompensasi;
+
+            if (isKompensasi) {
+              tempDaily[tgl].kompensasi += netto;
+              tempDaily[tgl].satdik[satdikName].kompensasi += netto;
+              sumKompensasiOverall += netto;
+            } else if (isBox) {
               tempDaily[tgl].box += netto;
               tempDaily[tgl].satdik[satdikName].box += netto; 
               sumBoxOverall += netto;
@@ -121,53 +109,61 @@ export default function PantryVendorOrder() {
             }
             tempDaily[tgl].total += netto;
 
-            // --- KODE PEMILAH TUNGGAL DAN FINAL ---
-          const rawSatdik = order.satdik_id || '';
-          const rawKelas = order.class_name || '';
-          
-          const satdikUP = rawSatdik.toUpperCase().replace(/\s+/g, ' ').trim(); 
-          const kelasUP = rawKelas.toUpperCase().replace(/\s+/g, ' ').trim();
-          
-          const KELAS_RENDAH = [
-            'A6', 'BB 1', 'BB 2', 'BK 1', 'BK 2', 
-            'A1', 'A2', 'A3', 'A4', 'A5', 'B1', 'B2', 'B3', 'B4', 'B5', 'B6',
-            '1A', '1B', '1C', '2A', '2B', '2C', '3A', '3B', '3C'
-          ];
-
-          const KELAS_TINGGI = [
-            '4A', '4B', '5A', '5B', '5C', '6A', '6B', 
-            '7A', '7B', '7C', '8A', '8B', '8C', '9A', '9B', '9C',
-            'X-A', 'X-B', 'XI-A', 'XI-B', 'XII-A', 'XII-B'
-          ];
-          
-          let category = 'tinggi'; 
-
-          if (satdikUP === 'KEPEGAWAIAN' || satdikUP === 'PUSAT' || satdikUP.includes('PEGAWAI')) {
-            category = 'pegawai';
-          } 
-          else if (KELAS_RENDAH.includes(kelasUP)) {
-            category = 'rendah';
-          } 
-          else if (KELAS_TINGGI.includes(kelasUP)) {
-            category = 'tinggi';
-          } 
-          else {
-            if (satdikUP.includes('KB') || satdikUP.includes('RA') || satdikUP.includes('BERMAIN') || satdikUP.includes('RAUDHATUL')) {
-              category = 'rendah';
-            } else if (satdikUP.includes('MTS') || satdikUP.includes('TSANAWIYAH') || satdikUP.includes('MA') || satdikUP.includes('ALIYAH')) {
-              category = 'tinggi';
-            } else if (satdikUP.includes('MI') || satdikUP.includes('IBTIDAIYAH')) {
-              const classNum = parseInt(kelasUP.replace(/[^0-9]/g, '')) || 0;
-              category = (classNum >= 1 && classNum <= 3) ? 'rendah' : 'tinggi';
+            // --- PENGELOLAAN CATATAN KHUSUS (Pengecualian Kompensasi untuk Kepegawaian) ---
+            let notes = (order.special_request || order.catatan || '').trim();
+            
+            // Jika ini kompensasi dan unitnya Kepegawaian, kita skip agar KEPEGAWAIAN tidak masuk list kompensasi PJJ
+            if (isKompensasi && satdikName === 'KEPEGAWAIAN') {
+              notes = ''; 
             }
-          }
 
-          console.log(`[RADAR FINAL] Kelas: "${kelasUP}" -> Masuk ke Keranjang: ${category}`);
+            if (notes !== '' && notes !== 'Libur' && notes !== 'Menu Standar') {
+              const targetName = order.class_name || 'Umum';
+              
+              if (!tempDaily[tgl].groupedNotes[notes]) {
+                tempDaily[tgl].groupedNotes[notes] = {};
+              }
+              if (!tempDaily[tgl].groupedNotes[notes][satdikName]) {
+                tempDaily[tgl].groupedNotes[notes][satdikName] = [];
+              }
+              tempDaily[tgl].groupedNotes[notes][satdikName].push(targetName);
+            }
+            
+            const rawSatdik = order.satdik_id || '';
+            const rawKelas = order.class_name || '';
+            const satdikUP = rawSatdik.toUpperCase().replace(/\s+/g, ' ').trim(); 
+            const kelasUP = rawKelas.toUpperCase().replace(/\s+/g, ' ').trim();
+            
+            const KELAS_RENDAH = ['A6', 'BB 1', 'BB 2', 'BK 1', 'BK 2', 'A1', 'A2', 'A3', 'A4', 'A5', 'B1', 'B2', 'B3', 'B4', 'B5', 'B6', '1A', '1B', '1C', '2A', '2B', '2C', '3A', '3B', '3C'];
+            const KELAS_TINGGI = ['4A', '4B', '5A', '5B', '5C', '6A', '6B', '7A', '7B', '7C', '8A', '8B', '8C', '9A', '9B', '9C', 'X-A', 'X-B', 'XI-A', 'XI-B', 'XII-A', 'XII-B'];
+            
+            let category = 'tinggi'; 
 
-          if (category === 'pegawai') tempDaily[tgl].pegawai += netto;
-          else if (category === 'rendah') tempDaily[tgl].rendah += netto;
-          else tempDaily[tgl].tinggi += netto;
-          // -------------------------------------------------------------
+            if (satdikUP === 'KEPEGAWAIAN' || satdikUP === 'PUSAT' || satdikUP.includes('PEGAWAI')) {
+              category = 'pegawai';
+            } else if (KELAS_RENDAH.includes(kelasUP)) {
+              category = 'rendah';
+            } else if (KELAS_TINGGI.includes(kelasUP)) {
+              category = 'tinggi';
+            } else {
+              if (satdikUP.includes('KB') || satdikUP.includes('RA') || satdikUP.includes('BERMAIN') || satdikUP.includes('RAUDHATUL')) {
+                category = 'rendah';
+              } else if (satdikUP.includes('MTS') || satdikUP.includes('TSANAWIYAH') || satdikUP.includes('MA') || satdikUP.includes('ALIYAH')) {
+                category = 'tinggi';
+              } else if (satdikUP.includes('MI') || satdikUP.includes('IBTIDAIYAH')) {
+                const classNum = parseInt(kelasUP.replace(/[^0-9]/g, '')) || 0;
+                category = (classNum >= 1 && classNum <= 3) ? 'rendah' : 'tinggi';
+              }
+            }
+
+            if (category === 'pegawai') tempDaily[tgl].pegawai += netto;
+            else if (category === 'rendah') tempDaily[tgl].rendah += netto;
+            else tempDaily[tgl].tinggi += netto;
+
+            // Simpan akumulasi porsi kompensasi tersendiri untuk kalkulasi tabel keuangan vendor_orders
+            if (isKompensasi) {
+              tempDaily[tgl].kompensasi_price += netto;
+            }
           }
         });
       }
@@ -178,16 +174,15 @@ export default function PantryVendorOrder() {
           .map(d => `👉 ${formatTanggalIndo(d)}`)
           .join('\n');
 
-        alert(`⛔ STOP! PELANGGARAN SOP!\n\nAda pesanan Wakasis yang BELUM ANDA VERIFIKASI (Status: Menunggu) pada tanggal berikut:\n\n${formattedUnprocessed}\n\nSilakan buka menu "Rekap Harian" -> tab "Proyeksi Pekanan" dan konfirmasi/proses pesanan tersebut terlebih dahulu sebelum mengirim PO ke Vendor.`);
-        
+        alert(`⛔ STOP! PELANGGARAN SOP!\n\nAda pesanan Wakasis yang BELUM ANDA VERIFIKASI (Status: Menunggu) pada tanggal berikut:\n\n${formattedUnprocessed}\n\nSilakan buka menu "Rekap Harian" -> tab "Proyeksi Pekanan" dan konfirmasi pesanan tersebut terlebih dahulu.`);
         setMessageFormat('');
-        setCalcResult({ box: 0, prasmanan: 0, total: 0 });
+        setCalcResult({ box: 0, prasmanan: 0, kompensasi: 0, total: 0 });
         setLoading(false);
         return; 
       }
 
-      const grandTotal = sumBoxOverall + sumPrasmananOverall;
-      setCalcResult({ box: sumBoxOverall, prasmanan: sumPrasmananOverall, total: grandTotal });
+      const grandTotal = sumBoxOverall + sumPrasmananOverall + sumKompensasiOverall;
+      setCalcResult({ box: sumBoxOverall, prasmanan: sumPrasmananOverall, kompensasi: sumKompensasiOverall, total: grandTotal });
       setDailyResults(tempDaily);
 
       if (grandTotal === 0) {
@@ -204,21 +199,28 @@ export default function PantryVendorOrder() {
         const d = tempDaily[date];
         template += `\n📅 *${formatTanggalIndo(date)}*\n`;
         
-        template += `🍱 Format Box: *${d.box} Porsi*\n`;
         if (d.box > 0) {
+          template += `🍱 Format Box: *${d.box} Porsi*\n`;
           Object.keys(d.satdik).forEach(s => {
             if (d.satdik[s].box > 0) template += `   ├ ${s}: ${d.satdik[s].box} Porsi\n`;
           });
         }
         
-        template += `🍲 Format Prasmanan: *${d.prasmanan} Porsi*\n`;
         if (d.prasmanan > 0) {
+          template += `🍲 Format Prasmanan: *${d.prasmanan} Porsi*\n`;
           Object.keys(d.satdik).forEach(s => {
             if (d.satdik[s].prasmanan > 0) template += `   ├ ${s}: ${d.satdik[s].prasmanan} Porsi\n`;
           });
         }
+
+        // --- TAMPILKAN SNACK BOX KOMPENSASI DI PO JIKA ADA ---
+        if (d.kompensasi > 0) {
+          template += `🎁 Snack Box Kompensasi: *${d.kompensasi} Porsi*\n`;
+          Object.keys(d.satdik).forEach(s => {
+            if (d.satdik[s].kompensasi > 0) template += `   ├ ${s}: ${d.satdik[s].kompensasi} Porsi\n`;
+          });
+        }
         
-        // --- RENDER CATATAN KHUSUS SUPER ELEGAN ---
         const noteKeys = Object.keys(d.groupedNotes);
         if (noteKeys.length > 0) {
           template += `⚠️ *Catatan Khusus:*\n`;
@@ -226,16 +228,13 @@ export default function PantryVendorOrder() {
             const unitObj = d.groupedNotes[noteText];
             const units = Object.keys(unitObj);
             
-            // Format 1: Jika pesanan HANYA dari Kepegawaian (Tampil lurus 1 baris)
             if (units.length === 1 && (units[0] === 'KEPEGAWAIAN' || units[0].includes('PEGAWAI'))) {
               template += `  ▪️ [${units[0]}] ${noteText}\n`;
               return;
             }
 
-            // Format 2: Jika pesanan dari Unit Sekolah, gabungkan nama kelasnya
             let applyTo = units.map(unit => {
               const classes = unitObj[unit];
-              // Jika kelas yang pesan lebih dari 3 kelas, kita ringkas angkanya saja!
               if (classes.length > 3) {
                 return `*${unit}* (${classes.length} Kelas)`;
               }
@@ -245,7 +244,6 @@ export default function PantryVendorOrder() {
             template += `  ▪️ *${noteText}*\n     👉 Berlaku u/: ${applyTo}\n`;
           });
         }
-        // ------------------------------------------
       });
 
       template += `\n*📦 GRAND TOTAL PERIODE INI = ${grandTotal} Porsi*\n\nSesuai dengan pemetaan yang telah ditetapkan. Mohon disiapkan dengan baik dan dikirim tepat waktu ke Dapur Pusat MIJ.\n\nTerima kasih! 🙏\n\nWassalamu'alaikum Wr. Wb.`;
@@ -274,18 +272,16 @@ export default function PantryVendorOrder() {
     try {
       const dates = Object.keys(dailyResults);
 
-      // --- LOGIKA BARU: UPSERT (CEK DULU SEBELUM INSERT) ---
       for (const date of dates) {
         const payloadPO = {
           box_qty: dailyResults[date].box,
           prasmanan_qty: dailyResults[date].prasmanan,
           target_pegawai: dailyResults[date].pegawai,
           target_rendah: dailyResults[date].rendah,
-          target_tinggi: dailyResults[date].tinggi
+          target_tinggi: dailyResults[date].tinggi,
+          // Opsional jika tabel vendor_orders Anda mendukung kolom kompensasi, jika belum aman diabaikan
         };
 
-        // 1. Cek apakah PO untuk vendor dan tanggal ini sudah ada di database
-        // Gunakan maybeSingle() agar tidak error jika datanya memang belum ada
         const { data: existingPO } = await supabase
           .from('vendor_orders')
           .select('id')
@@ -294,7 +290,6 @@ export default function PantryVendorOrder() {
           .maybeSingle();
 
         if (existingPO) {
-          // 2a. Jika SUDAH ADA (misal karena Revisi), maka timpa datanya (UPDATE)
           const { error: updateError } = await supabase
             .from('vendor_orders')
             .update(payloadPO)
@@ -302,7 +297,6 @@ export default function PantryVendorOrder() {
             
           if (updateError) throw updateError;
         } else {
-          // 2b. Jika BELUM ADA, maka buat baru (INSERT)
           const { error: insertError } = await supabase
             .from('vendor_orders')
             .insert([{
@@ -316,21 +310,19 @@ export default function PantryVendorOrder() {
           if (insertError) throw insertError;
         }
       }
-      // -----------------------------------------------------
 
-      // Lanjut ke proses pengiriman WhatsApp
       const vendorData = vendors.find(v => v.id === selectedVendor);
       const waNumber = formatWANumber(vendorData?.whatsapp_number);
       
       if (!waNumber) {
-        alert("Data PO Tersimpan/Diperbarui! NAMUN: Nomor WhatsApp vendor tidak ditemukan. Silakan kirim pesan secara manual.");
+        alert("Data PO Tersimpan! NAMUN: Nomor WhatsApp vendor tidak ditemukan.");
         return;
       }
 
       const encodedMessage = encodeURIComponent(messageFormat);
       window.open(`https://wa.me/${waNumber}?text=${encodedMessage}`, '_blank');
       
-      alert("PO Berhasil Disimpan/Diperbarui di Database dan dialihkan ke WhatsApp!");
+      alert("PO Berhasil Disimpan dan dialihkan ke WhatsApp!");
     } catch (error) {
       alert("Gagal menyimpan PO: " + error.message);
     } finally {
@@ -342,7 +334,6 @@ export default function PantryVendorOrder() {
     <PantryLayout title="Distribusi Pesanan ke Vendor">
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
         
-        {/* KOLOM KIRI: PILIH TANGGAL & VENDOR */}
         <div className="bg-white p-8 rounded-[2rem] shadow-sm border border-slate-100 h-fit">
           <div className="mb-6 border-b border-slate-100 pb-4">
             <h3 className="text-xl font-bold text-slate-800">Sistem Tarik Data Otomatis</h3>
@@ -350,7 +341,6 @@ export default function PantryVendorOrder() {
           </div>
           
           <div className="space-y-6">
-            
             <div className="grid grid-cols-2 gap-4">
               <div>
                 <label className="block text-[10px] font-extrabold text-slate-400 uppercase tracking-widest mb-2">Mulai Tanggal</label>
@@ -376,22 +366,24 @@ export default function PantryVendorOrder() {
           </div>
         </div>
 
-        {/* KOLOM KANAN: PREVIEW HASIL & KIRIM */}
         <div className="bg-orange-50 p-8 rounded-[2rem] border border-orange-100 flex flex-col h-full relative overflow-hidden min-h-[500px]">
           <h3 className="text-xl font-bold text-orange-800 mb-6 z-10 flex items-center gap-2"><span>📑</span> Draf Surat Pesanan (PO)</h3>
           
           <div className="flex-1 flex flex-col z-10">
             {messageFormat ? (
               <>
-                <div className="bg-white/80 p-4 rounded-2xl mb-4 border border-orange-200 flex justify-around text-center shadow-sm backdrop-blur-sm">
+                <div className="bg-white/80 p-4 rounded-2xl mb-4 border border-orange-200 grid grid-cols-3 gap-2 text-center shadow-sm backdrop-blur-sm">
                   <div>
-                    <p className="text-[10px] font-extrabold text-slate-400 uppercase tracking-widest">Grand Total Box</p>
-                    <p className="text-3xl font-black text-orange-600">{calcResult.box}</p>
+                    <p className="text-[9px] font-extrabold text-slate-400 uppercase">Box</p>
+                    <p className="text-xl font-black text-orange-600">{calcResult.box}</p>
                   </div>
-                  <div className="w-px bg-orange-200"></div>
                   <div>
-                    <p className="text-[10px] font-extrabold text-slate-400 uppercase tracking-widest">Grand Total Prasmanan</p>
-                    <p className="text-3xl font-black text-orange-600">{calcResult.prasmanan}</p>
+                    <p className="text-[9px] font-extrabold text-slate-400 uppercase">Prasmanan</p>
+                    <p className="text-xl font-black text-orange-600">{calcResult.prasmanan}</p>
+                  </div>
+                  <div>
+                    <p className="text-[9px] font-extrabold text-slate-400 uppercase">Kompensasi</p>
+                    <p className="text-xl font-black text-purple-600">{calcResult.kompensasi}</p>
                   </div>
                 </div>
 

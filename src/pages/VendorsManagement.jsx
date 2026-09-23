@@ -14,10 +14,10 @@ export default function VendorsManagement() {
   const itemsPerPage = 10; 
 
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
-  const [editData, setEditData] = useState({ id: '', name: '', brand: '', address: '', whatsapp_number: '', price_pegawai: 0, price_rendah: 0, price_tinggi: 0 });
+  const [editData, setEditData] = useState({ id: '', name: '', brand: '', address: '', whatsapp_number: '', price_pegawai: 0, price_rendah: 0, price_tinggi: 0, price_kompensasi: 0 });
 
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
-  const [newData, setNewData] = useState({ name: '', brand: '', address: '', whatsapp_number: '', price_pegawai: 0, price_rendah: 0, price_tinggi: 0 });
+  const [newData, setNewData] = useState({ name: '', brand: '', address: '', whatsapp_number: '', price_pegawai: 0, price_rendah: 0, price_tinggi: 0, price_kompensasi: 0 });
 
   useEffect(() => {
     fetchVendors();
@@ -44,7 +44,7 @@ export default function VendorsManagement() {
 
   const handleDownloadTemplate = () => {
     const templateData = [
-      { Nama: 'CV Berkah Rasa', Brand: 'Katering Ibu Budi', Alamat: 'Jl. Melati No 1', WhatsApp: '6281234567890', 'Harga Pegawai': 25000, 'Harga Rendah': 15000, 'Harga Tinggi': 18000 }
+      { Nama: 'CV Berkah Rasa', Brand: 'Katering Ibu Budi', Alamat: 'Jl. Melati No 1', WhatsApp: '6281234567890', 'Harga Pegawai': 25000, 'Harga Rendah': 15000, 'Harga Tinggi': 18000, 'Harga Kompensasi': 15000 }
     ];
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(templateData), "Template_Vendor");
@@ -70,7 +70,8 @@ export default function VendorsManagement() {
           whatsapp_number: String(row.WhatsApp || row.whatsapp || row.WA || '').replace(/\D/g,'').replace(/^0/, '62'),
           price_pegawai: parseInt(row['Harga Pegawai'] || 0),
           price_rendah: parseInt(row['Harga Rendah'] || 0),
-          price_tinggi: parseInt(row['Harga Tinggi'] || 0)
+          price_tinggi: parseInt(row['Harga Tinggi'] || 0),
+          price_kompensasi: parseInt(row['Harga Kompensasi'] || 0)
         }));
 
         const { error } = await supabase.from('vendors').insert(formattedData);
@@ -88,7 +89,8 @@ export default function VendorsManagement() {
       ...vendor,
       price_pegawai: vendor.price_pegawai || 0,
       price_rendah: vendor.price_rendah || 0,
-      price_tinggi: vendor.price_tinggi || 0
+      price_tinggi: vendor.price_tinggi || 0,
+      price_kompensasi: vendor.price_kompensasi || 0
     });
     setIsEditModalOpen(true);
   };
@@ -101,7 +103,8 @@ export default function VendorsManagement() {
       address: editData.address, whatsapp_number: cleanWA,
       price_pegawai: parseInt(editData.price_pegawai) || 0,
       price_rendah: parseInt(editData.price_rendah) || 0,
-      price_tinggi: parseInt(editData.price_tinggi) || 0
+      price_tinggi: parseInt(editData.price_tinggi) || 0,
+      price_kompensasi: parseInt(editData.price_kompensasi) || 0
     }).eq('id', editData.id);
 
     if (error) alert("Gagal: " + error.message);
@@ -115,18 +118,18 @@ export default function VendorsManagement() {
       ...newData, whatsapp_number: cleanWA,
       price_pegawai: parseInt(newData.price_pegawai) || 0,
       price_rendah: parseInt(newData.price_rendah) || 0,
-      price_tinggi: parseInt(newData.price_tinggi) || 0
+      price_tinggi: parseInt(newData.price_tinggi) || 0,
+      price_kompensasi: parseInt(newData.price_kompensasi) || 0
     }]);
     
     if (error) alert("Gagal: " + error.message);
     else {
       setIsAddModalOpen(false);
-      setNewData({ name: '', brand: '', address: '', whatsapp_number: '', price_pegawai: 0, price_rendah: 0, price_tinggi: 0 }); 
+      setNewData({ name: '', brand: '', address: '', whatsapp_number: '', price_pegawai: 0, price_rendah: 0, price_tinggi: 0, price_kompensasi: 0 }); 
       fetchVendors(); 
     }
   };
 
-  // Helper untuk format Rupiah
   const formatRupiah = (angka) => {
     return new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', minimumFractionDigits: 0 }).format(angka || 0);
   };
@@ -191,10 +194,12 @@ export default function VendorsManagement() {
                       </div>
                     </td>
                     <td className="p-4 border-b border-slate-50 group-last:border-0">
-                      <div className="flex flex-col gap-1 text-[10px] font-black">
-                        <span className="text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded w-fit">👔 Pgwi: {formatRupiah(vendor.price_pegawai)}</span>
-                        <span className="text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded w-fit">👧 Kls Rendah: {formatRupiah(vendor.price_rendah)}</span>
-                        <span className="text-rose-700 bg-rose-50 px-2 py-0.5 rounded w-fit">👦 Kls Tinggi: {formatRupiah(vendor.price_tinggi)}</span>
+                      <div className="flex flex-col gap-1.5 text-[10px] font-black">
+                        <span className="text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded w-fit border border-emerald-100">👔 Pgwi: {formatRupiah(vendor.price_pegawai)}</span>
+                        <span className="text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded w-fit border border-indigo-100">👧 Kls Rendah: {formatRupiah(vendor.price_rendah)}</span>
+                        <span className="text-rose-700 bg-rose-50 px-2 py-0.5 rounded w-fit border border-rose-100">👦 Kls Tinggi: {formatRupiah(vendor.price_tinggi)}</span>
+                        {/* --- LABEL HARGA BARU --- */}
+                        <span className="text-amber-700 bg-amber-50 px-2 py-0.5 rounded w-fit border border-amber-100">🎁 Kompensasi: {formatRupiah(vendor.price_kompensasi)}</span>
                       </div>
                     </td>
                     <td className="p-4 text-right border-b border-slate-50 group-last:border-0">
@@ -216,7 +221,6 @@ export default function VendorsManagement() {
         </div>
       </div>
 
-      {/* --- MODAL TAMBAH & EDIT --- */}
       {(isAddModalOpen || isEditModalOpen) && (
         <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center z-50 p-4">
           <div className="bg-white rounded-[2rem] shadow-2xl w-full max-w-lg border border-white">
@@ -233,7 +237,9 @@ export default function VendorsManagement() {
                   { id: 'whatsapp_number', label: 'No. WhatsApp (Aktif)', desc: 'Contoh: 628123456789', type: 'text' },
                   { id: 'price_pegawai', label: 'Harga Katering Pegawai (Rp)', type: 'number' },
                   { id: 'price_rendah', label: 'Harga Kelas Rendah KB/RA/MI 1-3 (Rp)', type: 'number' },
-                  { id: 'price_tinggi', label: 'Harga Kelas Tinggi MI 4-6/MTs/MA (Rp)', type: 'number' }
+                  { id: 'price_tinggi', label: 'Harga Kelas Tinggi MI 4-6/MTs/MA (Rp)', type: 'number' },
+                  // --- INPUT HARGA BARU ---
+                  { id: 'price_kompensasi', label: 'Harga Snack Box Kompensasi (Rp)', type: 'number' }
                 ].map((field) => {
                   const state = isAddModalOpen ? newData : editData;
                   const setState = isAddModalOpen ? setNewData : setEditData;
@@ -242,7 +248,7 @@ export default function VendorsManagement() {
                       <label className="block text-xs font-extrabold text-slate-400 uppercase tracking-widest mb-1.5">{field.label}</label>
                       <input 
                         type={field.type} 
-                        required={field.id !== 'name' && field.id !== 'price_box' && field.id !== 'price_prasmanan'} 
+                        required={field.id !== 'name'} 
                         min={field.type === 'number' ? "0" : undefined}
                         value={state[field.id]} placeholder={field.desc}
                         onChange={(e) => setState({...state, [field.id]: e.target.value})} 

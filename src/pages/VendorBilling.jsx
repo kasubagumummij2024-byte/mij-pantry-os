@@ -18,7 +18,6 @@ export default function VendorBilling() {
     checkUserAccessAndFetch();
   }, []);
 
-  // 🌟 FUNGSI BARU: Verifikasi apakah user berhak akses halaman ini
   const checkUserAccessAndFetch = async () => {
     try {
       const { data: { user } } = await supabase.auth.getUser();
@@ -27,16 +26,10 @@ export default function VendorBilling() {
         return;
       }
 
-      const { data: profile } = await supabase
-        .from('profiles')
-        .select('role, satdik_id')
-        .eq('id', user.id)
-        .single();
+      const { data: profile } = await supabase.from('profiles').select('role, satdik_id').eq('id', user.id).single();
 
       const role = profile?.role;
       const satdik = profile?.satdik_id;
-
-      // Izinkan jika Admin ATAU Koordinator Pantry
       const isAdmin = role === 'admin';
       const isKoordinatorPantry = role === 'pantry' && satdik === 'Koordinator Pantry';
 
@@ -45,7 +38,7 @@ export default function VendorBilling() {
         fetchVendors();
       } else {
         alert("⚠️ Akses Dibatasi!\n\nHalaman ini hanya khusus untuk Admin dan Koordinator Pantry.");
-        window.location.href = '/'; // Lempar ke halaman utama/dashboard mereka
+        window.location.href = '/'; 
       }
     } catch (err) {
       console.error("Gagal memverifikasi hak akses:", err);
@@ -74,7 +67,6 @@ export default function VendorBilling() {
     try {
       const vendorData = vendors.find(v => v.id === selectedVendor);
 
-      // Cek apakah invoice sudah pernah tersimpan
       const { data: existingInvoices, error: invError } = await supabase
         .from('vendor_invoices')
         .select('*')
@@ -85,7 +77,6 @@ export default function VendorBilling() {
 
       if (invError) throw invError;
 
-      // Ambil data rekapitulasi vendor_orders (patokan utama tagihan vendor)
       const { data: orders, error } = await supabase
         .from('vendor_orders')
         .select('*')
@@ -103,7 +94,6 @@ export default function VendorBilling() {
         return;
       }
 
-      // Ambil data orders harian untuk proporsi satuan pendidikan (satdik)
       const { data: satdikOrders, error: satdikErr } = await supabase
         .from('orders')
         .select('*')
@@ -112,16 +102,26 @@ export default function VendorBilling() {
 
       if (satdikErr) throw satdikErr;
 
+      // 1. Ekstrak Total Target Kompensasi Harian dari pesanan Wakasis
+      let dailyKompensasiMap = {};
+      satdikOrders.forEach(ord => {
+        if (ord.serve_type === 'Snack Box Kompensasi') {
+          const qty = Number(ord.porsi_masak ?? ord.total_netto ?? 0);
+          if (!dailyKompensasiMap[ord.order_date]) dailyKompensasiMap[ord.order_date] = 0;
+          dailyKompensasiMap[ord.order_date] += qty;
+        }
+      });
+
       let totalBox = 0, totalPrasmanan = 0, totalDefect = 0;
-      let validPegawai = 0, validRendah = 0, validTinggi = 0;
+      let validPegawai = 0, validRendah = 0, validTinggi = 0, validKompensasi = 0;
       let qcNotesList = [];
       let dailyDetailsMap = {}; 
 
       const pricePegawai = vendorData.price_pegawai || 0;
       const priceRendah = vendorData.price_rendah || 0;
       const priceTinggi = vendorData.price_tinggi || 0;
+      const priceKompensasi = vendorData.price_kompensasi || 15000;
 
-      // Proses per tanggal berdasarkan vendor_orders
       orders.forEach(o => {
         const tgl = o.order_date;
         const targetBox = o.box_qty || 0;
@@ -139,10 +139,16 @@ export default function VendorBilling() {
         const pegTarget = o.target_pegawai || 0;
         const rendahTarget = o.target_rendah || 0;
         const tinggiTarget = o.target_tinggi || 0;
+        
+        // Target Kompensasi yg dihitung di step 1
+        const kompTarget = dailyKompensasiMap[tgl] || 0;
 
         const pegValid = Math.round(pegTarget * boxRatio);
-        const sisaBoxActual = actualBox - pegValid;
-        const sisaBoxTarget = targetBox - pegTarget;
+        const kompValid = Math.round(kompTarget * boxRatio); // Mengikuti efisiensi Box
+        
+        // Porsi sisa untuk Regulernya (agar proporsi tidak rusak)
+        const sisaBoxActual = actualBox - pegValid - kompValid;
+        const sisaBoxTarget = targetBox - pegTarget - kompTarget;
         const subBoxRatio = sisaBoxTarget > 0 ? (Math.max(0, sisaBoxActual) / sisaBoxTarget) : boxRatio;
 
         const rendahValid = Math.round(rendahTarget * (rendahTarget > 0 && rendahTarget <= targetBox ? subBoxRatio : prasRatio));
@@ -151,21 +157,17 @@ export default function VendorBilling() {
         validPegawai += pegValid;
         validRendah += rendahValid;
         validTinggi += tinggiValid;
+        validKompensasi += kompValid;
 
         if (o.qc_notes && o.qc_notes.trim() !== '') {
           qcNotesList.push(`Tgl ${formatTanggalIndo(o.order_date)}: ${o.qc_notes}`);
         }
 
-        // Simpan rekap harian vendor untuk dicocokkan dengan satdik
         dailyDetailsMap[tgl] = {
-          date: tgl,
-          pegawai: pegValid,
-          rendah: rendahValid,
-          tinggi: tinggiValid
+          date: tgl, pegawai: pegValid, rendah: rendahValid, tinggi: tinggiValid, kompensasi: kompValid
         };
       });
 
-      // Petakan proporsi satdik harian berdasarkan tabel orders
       let formattedDailyDetails = [];
 
       Object.keys(dailyDetailsMap).sort().forEach(tgl => {
@@ -183,20 +185,21 @@ export default function VendorBilling() {
           let tier = 'rendah';
           let price = priceRendah;
           let displaySatdikName = satdikName;
-
           const classNameStr = (ord.class_name || '').toLowerCase();
 
-          // 🌟 PERBAIKAN LOGIKA: Pemisahan Tier Berdasarkan Nama Satdik & Kelas
-          if (satdikName === 'HRD / Kepegawaian' || satdikName.toLowerCase().includes('pegawai')) {
+          // 2. KELOMPOKKAN KE TIER KOMPENSASI 
+          if (ord.serve_type === 'Snack Box Kompensasi') {
+            tier = 'kompensasi';
+            price = priceKompensasi;
+            displaySatdikName = satdikName + ' (Komp. Snack Box)';
+          } else if (satdikName === 'HRD / Kepegawaian' || satdikName.toLowerCase().includes('pegawai')) {
             tier = 'pegawai';
             price = pricePegawai;
           } else if (satdikName.includes('Tsanawiyah') || satdikName.includes('Aliyah')) {
             tier = 'tinggi';
             price = priceTinggi;
           } else if (satdikName === 'Madrasah Ibtidaiyah' || satdikName === 'MI') {
-            // Cek apakah di dalam string kelas ada angka 4, 5, atau 6
             const isKelasTinggi = classNameStr.includes('4') || classNameStr.includes('5') || classNameStr.includes('6');
-            
             if (isKelasTinggi) {
               tier = 'tinggi';
               price = priceTinggi;
@@ -206,20 +209,13 @@ export default function VendorBilling() {
               price = priceRendah;
               displaySatdikName = 'Madrasah Ibtidaiyah (Kls 1,2,3)';
             }
-          } else {
-            tier = 'rendah';
-            price = priceRendah;
           }
 
-          // Gunakan displaySatdikName sebagai key agar MI Tinggi & Rendah tidak bergabung/tertimpa
-          if (!satdikMap[displaySatdikName]) {
-            satdikMap[displaySatdikName] = { satdik: displaySatdikName, tier, rawQty: 0, price };
-          }
+          if (!satdikMap[displaySatdikName]) satdikMap[displaySatdikName] = { satdik: displaySatdikName, tier, rawQty: 0, price };
           satdikMap[displaySatdikName].rawQty += qty;
         });
 
-        // Hitung total rawQty per tier untuk pembagian proporsional
-        let tierTotals = { pegawai: 0, rendah: 0, tinggi: 0 };
+        let tierTotals = { pegawai: 0, rendah: 0, tinggi: 0, kompensasi: 0 };
         Object.values(satdikMap).forEach(item => {
           tierTotals[item.tier] += item.rawQty;
         });
@@ -227,47 +223,33 @@ export default function VendorBilling() {
         let itemsForDay = [];
         Object.values(satdikMap).forEach(item => {
           let finalQty = item.rawQty;
-          // Proporsikan dengan hasil valid vendor jika ada selisih pembulatan
           if (tierTotals[item.tier] > 0) {
             const ratio = item.rawQty / tierTotals[item.tier];
             finalQty = Math.round(vendorDay[item.tier] * ratio);
           }
 
           if (finalQty > 0) {
-            itemsForDay.push({
-              satdik: item.satdik,
-              qty: finalQty,
-              price: item.price,
-              subtotal: finalQty * item.price
-            });
+            itemsForDay.push({ satdik: item.satdik, qty: finalQty, price: item.price, subtotal: finalQty * item.price });
           }
         });
 
         if (itemsForDay.length > 0) {
-          formattedDailyDetails.push({
-            date: tgl,
-            items: itemsForDay.sort((a, b) => a.satdik.localeCompare(b.satdik))
-          });
+          formattedDailyDetails.push({ date: tgl, items: itemsForDay.sort((a, b) => a.satdik.localeCompare(b.satdik)) });
         }
       });
 
       const subPegawai = validPegawai * pricePegawai;
       const subRendah = validRendah * priceRendah;
       const subTinggi = validTinggi * priceTinggi;
-      const subtotal = subPegawai + subRendah + subTinggi;
+      const subKompensasi = validKompensasi * priceKompensasi; // Total Tagihan Kompensasi
+      const subtotal = subPegawai + subRendah + subTinggi + subKompensasi;
 
       setBillingData({
-        vendor: vendorData,
-        orders: orders,
-        totalBox, totalPrasmanan, totalDefect,
-        totalPegawai: validPegawai, 
-        totalRendah: validRendah, 
-        totalTinggi: validTinggi,
-        pricePegawai, priceRendah, priceTinggi,
-        subPegawai, subRendah, subTinggi,
-        subtotal,
-        qcNotesList,
-        dailyDetails: formattedDailyDetails
+        vendor: vendorData, orders: orders, totalBox, totalPrasmanan, totalDefect,
+        totalPegawai: validPegawai, totalRendah: validRendah, totalTinggi: validTinggi, totalKompensasi: validKompensasi,
+        pricePegawai, priceRendah, priceTinggi, priceKompensasi,
+        subPegawai, subRendah, subTinggi, subKompensasi, subtotal,
+        qcNotesList, dailyDetails: formattedDailyDetails
       });
 
       if (existingInvoices && existingInvoices.length > 0) {
@@ -289,23 +271,14 @@ export default function VendorBilling() {
   const handleSaveInvoice = async () => {
     if (!billingData) return;
     setLoading(true);
-    
     try {
       const invoiceNumber = `INV/MIJ/${new Date().getFullYear()}/${new Date().getMonth()+1}/${Math.floor(Math.random() * 10000)}`;
       const grandTotal = billingData.subtotal - penaltyAmount;
 
       const { error } = await supabase.from('vendor_invoices').insert([{
-        vendor_id: billingData.vendor.id,
-        invoice_number: invoiceNumber,
-        start_date: startDate,
-        end_date: endDate,
-        total_box_qty: billingData.totalBox,
-        total_prasmanan_qty: billingData.totalPrasmanan,
-        total_defect_qty: billingData.totalDefect,
-        subtotal: billingData.subtotal,
-        penalty_amount: penaltyAmount,
-        grand_total: grandTotal,
-        status: 'Terkunci'
+        vendor_id: billingData.vendor.id, invoice_number: invoiceNumber, start_date: startDate, end_date: endDate,
+        total_box_qty: billingData.totalBox, total_prasmanan_qty: billingData.totalPrasmanan, total_defect_qty: billingData.totalDefect,
+        subtotal: billingData.subtotal, penalty_amount: penaltyAmount, grand_total: grandTotal, status: 'Terkunci'
       }]);
 
       if (error) throw error;
@@ -323,9 +296,7 @@ export default function VendorBilling() {
     const printContent = document.getElementById('printable-bast-area').innerHTML;
     const printWindow = window.open('', '_blank', 'height=900,width=1100');
     
-    const styles = Array.from(document.querySelectorAll('style, link[rel="stylesheet"]'))
-      .map(node => node.outerHTML)
-      .join('\n');
+    const styles = Array.from(document.querySelectorAll('style, link[rel="stylesheet"]')).map(node => node.outerHTML).join('\n');
     
     printWindow.document.write(`
       <!DOCTYPE html>
@@ -334,62 +305,27 @@ export default function VendorBilling() {
           <title>Cetak BAST & Invoice Resmi - F4</title>
           ${styles}
           <style>
-            /* 🌟 KUNCI MUTLAK UKURAN F4 (210mm x 330mm) TANPA MARGIN */
-            @page { 
-              size: 210mm 330mm portrait; 
-              margin: 0 !important; 
-            }
-            * {
-              box-sizing: border-box !important;
-            }
-            html, body { 
-              background: white !important; 
-              color: black !important; 
-              font-family: sans-serif; 
-              -webkit-print-color-adjust: exact; 
-              print-color-adjust: exact; 
-              margin: 0 !important;
-              padding: 0 !important;
-              width: 210mm !important;
-              height: 330mm !important;
-              overflow: hidden;
-            }
-            .f4-page {
-              width: 210mm !important;
-              height: 330mm !important;
-              display: flex;
-              flex-direction: column;
-              justify-content: space-between;
-              background: white !important;
-              margin: 0 !important;
-              padding: 0 !important;
-            }
+            @page { size: 210mm 330mm portrait; margin: 0 !important; }
+            * { box-sizing: border-box !important; }
+            html, body { background: white !important; color: black !important; font-family: sans-serif; -webkit-print-color-adjust: exact; print-color-adjust: exact; margin: 0 !important; padding: 0 !important; width: 210mm !important; height: 330mm !important; overflow: hidden; }
+            .f4-page { width: 210mm !important; height: 330mm !important; display: flex; flex-direction: column; justify-content: space-between; background: white !important; margin: 0 !important; padding: 0 !important; }
           </style>
         </head>
         <body>
           <div class="f4-page">
             ${printContent}
           </div>
-
           <script>
-            window.onload = () => {
-              setTimeout(() => {
-                window.focus();
-                window.print();
-                window.close();
-              }, 600);
-            };
+            window.onload = () => { setTimeout(() => { window.focus(); window.print(); window.close(); }, 600); };
           </script>
         </body>
       </html>
     `);
-    
     printWindow.document.close();
   };
 
   const grandTotal = billingData ? billingData.subtotal - penaltyAmount : 0;
 
-  // 🌟 POSISI PERSIS: Letakkan di sini, tepat sebelum return utama halaman
   if (!isAuthorized) {
     return (
       <div className="flex justify-center items-center h-screen bg-slate-50">
@@ -402,7 +338,6 @@ export default function VendorBilling() {
     <AdminLayout title="Rekonsiliasi & Tagihan Vendor">
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
         
-        {/* KOLOM KIRI: FILTER */}
         <div className="bg-white p-8 rounded-[2rem] shadow-sm border border-slate-100 flex flex-col h-fit">
           <h3 className="text-xl font-bold text-slate-800 border-b border-slate-100 pb-4 mb-6">Tarik Data Tagihan</h3>
           
@@ -432,7 +367,6 @@ export default function VendorBilling() {
           </div>
         </div>
 
-        {/* KOLOM KANAN: PREVIEW INVOICE */}
         <div className="lg:col-span-2 bg-slate-50 p-8 rounded-[2rem] border border-slate-200 shadow-inner flex flex-col relative min-h-[500px]">
           {!billingData ? (
             <div className="flex-1 flex flex-col items-center justify-center text-slate-400">
@@ -478,11 +412,7 @@ export default function VendorBilling() {
                 <div className="flex items-center gap-2">
                   <span className="font-black text-slate-400">Rp</span>
                   <input 
-                    type="number" 
-                    min="0"
-                    disabled={invoiceStatus === 'Terkunci'}
-                    value={penaltyAmount} 
-                    onChange={(e) => setPenaltyAmount(parseInt(e.target.value) || 0)} 
+                    type="number" min="0" disabled={invoiceStatus === 'Terkunci'} value={penaltyAmount} onChange={(e) => setPenaltyAmount(parseInt(e.target.value) || 0)} 
                     className="w-40 px-4 py-2 bg-rose-50 border border-rose-200 rounded-xl outline-none font-black text-rose-600 text-right focus:ring-2 focus:ring-rose-500 disabled:opacity-50" 
                   />
                 </div>
@@ -511,16 +441,10 @@ export default function VendorBilling() {
         </div>
       </div>
 
-      {/* AREA PRINT (TERISOLASI - FULL WIDTH F4) */}
       {billingData && (
         <div id="printable-bast-area" className="hidden w-[210mm] h-[330mm] flex flex-col justify-between bg-white text-xs m-0 p-0">
-          
-          {/* 🌟 HEADER KOP SURAT (Full Lebar Atas) */}
-          <div className="w-full m-0 p-0">
-            <img src={`${window.location.origin}/images/headerkop.png`} alt="Kop Surat Atas" className="w-full h-auto object-cover block m-0 p-0" />
-          </div>
+          <div className="w-full m-0 p-0"><img src={`${window.location.origin}/images/headerkop.png`} alt="Kop Surat Atas" className="w-full h-auto object-cover block m-0 p-0" /></div>
 
-          {/* KONTEN UTAMA DENGAN PADDING PROPORSIONAL */}
           <div className="px-8 py-2 flex-1 flex flex-col justify-between w-full">
             <div className="w-full">
               <div className="text-center mb-3 border-b-2 border-black pb-2">
@@ -539,7 +463,6 @@ export default function VendorBilling() {
 
               <p className="mb-2 text-xs font-medium">Berdasarkan hasil rekapitulasi QC (Quality Control) Dapur Pusat MIJ, berikut adalah rincian tagihan katering harian yang telah disetujui:</p>
 
-              {/* TABEL RINCIAN PER SATUAN PENDIDIKAN KHUSUS VENDOR */}
               <table className="w-full text-left border-collapse border border-black mb-2 text-xs">
                 <thead>
                   <tr className="bg-gray-200">
@@ -554,7 +477,6 @@ export default function VendorBilling() {
                   {billingData.dailyDetails.map((day, dIndex) => {
                     const items = day.items || [];
                     if (items.length === 0) return null;
-
                     return items.map((item, rIndex) => (
                       <tr key={`${dIndex}-${rIndex}`}>
                         {rIndex === 0 && (
@@ -569,19 +491,16 @@ export default function VendorBilling() {
                       </tr>
                     ));
                   })}
-
                   <tr className="border-t-2 border-black bg-gray-50">
                     <td colSpan="4" className="border border-black py-1 px-2 text-right font-bold uppercase">Subtotal Tagihan</td>
                     <td className="border border-black py-1 px-2 text-right font-black">{formatRupiah(billingData.subtotal)}</td>
                   </tr>
-
                   {penaltyAmount > 0 && (
                     <tr>
                       <td colSpan="4" className="border border-black py-1 px-2 text-right font-bold italic text-rose-600">Dikurangi: Penyesuaian/Denda QC (Total Defect: {billingData.totalDefect} Porsi)</td>
                       <td className="border border-black py-1 px-2 text-right font-black text-rose-600">- {formatRupiah(penaltyAmount)}</td>
                     </tr>
                   )}
-                  
                   <tr>
                     <td colSpan="4" className="border border-black py-1.5 px-2 text-right font-black uppercase bg-gray-200">Total Dibayarkan (Grand Total)</td>
                     <td className="border border-black py-1.5 px-2 text-right font-black text-sm bg-gray-200">{formatRupiah(grandTotal)}</td>
@@ -593,35 +512,19 @@ export default function VendorBilling() {
                 <div className="mb-2 text-[11px]">
                   <p className="font-bold underline mb-0.5">Catatan Evaluasi / Kerusakan (QC):</p>
                   <ul className="list-disc pl-4 space-y-0.5">
-                    {billingData.qcNotesList.map((note, idx) => (
-                      <li key={idx}>{note}</li>
-                    ))}
+                    {billingData.qcNotesList.map((note, idx) => <li key={idx}>{note}</li>)}
                   </ul>
                 </div>
               )}
             </div>
 
-            {/* TANDA TANGAN */}
             <div className="grid grid-cols-2 gap-8 text-center pt-2 w-full">
-              <div>
-                <p className="mb-10 text-xs">Pihak Pertama (MIJ),</p>
-                <p className="font-bold underline text-xs">M. Ibrahim, S.Pd</p>
-                <p className="text-[11px]">Kabag TU & Umum</p>
-              </div>
-              <div>
-                <p className="mb-10 text-xs">Pihak Kedua (Mitra Katering),</p>
-                <p className="font-bold underline text-xs">......................................</p>
-                <p className="text-[11px]">{billingData.vendor.brand}</p>
-              </div>
+              <div><p className="mb-10 text-xs">Pihak Pertama (MIJ),</p><p className="font-bold underline text-xs">M. Ibrahim, S.Pd</p><p className="text-[11px]">Kabag TU & Umum</p></div>
+              <div><p className="mb-10 text-xs">Pihak Kedua (Mitra Katering),</p><p className="font-bold underline text-xs">......................................</p><p className="text-[11px]">{billingData.vendor.brand}</p></div>
             </div>
-
           </div>
 
-          {/* 🌟 FOOTER KOP SURAT (Full Lebar Bawah) */}
-          <div className="w-full m-0 p-0">
-            <img src={`${window.location.origin}/images/footerkop.png`} alt="Footer Kop Surat" className="w-full h-auto object-cover block m-0 p-0" />
-          </div>
-          
+          <div className="w-full m-0 p-0"><img src={`${window.location.origin}/images/footerkop.png`} alt="Footer Kop Surat" className="w-full h-auto object-cover block m-0 p-0" /></div>
         </div>
       )}
     </AdminLayout>
