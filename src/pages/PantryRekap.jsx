@@ -98,10 +98,19 @@ export default function PantryRekap() {
   const wakasisTodayMasak = todayOrders.reduce((sum, o) => sum + getPorsiMasak(o), 0);
   
   const satdikBreakdown = todayOrders.reduce((acc, o) => {
-    if (!acc[o.satdik_id]) acc[o.satdik_id] = { Prasmanan: 0, Box: 0 };
-    const porsi = getPorsiMasak(o);
-    if (o.serve_type?.toLowerCase() === 'prasmanan') acc[o.satdik_id].Prasmanan += porsi;
-    else acc[o.satdik_id].Box += porsi;
+    if (!acc[o.satdik_id]) acc[o.satdik_id] = { PrasmananVendor: 0, PrasmananDapur: 0, Box: 0 };
+    
+    const porsiVendor = getPorsiMasak(o);
+    const porsiDapur = o.total_netto || 0; 
+    
+    const isPrasmanan = o.serve_type?.toLowerCase().includes('prasmanan');
+    
+    if (isPrasmanan) {
+      acc[o.satdik_id].PrasmananVendor += porsiVendor;
+      acc[o.satdik_id].PrasmananDapur += porsiDapur;
+    } else {
+      acc[o.satdik_id].Box += porsiVendor;
+    }
     return acc;
   }, {});
 
@@ -491,15 +500,33 @@ export default function PantryRekap() {
                 {Object.keys(satdikBreakdown).length === 0 ? (
                   <p className="text-sm font-bold text-indigo-300 italic">Belum ada pesanan hari ini.</p>
                 ) : (
-                  Object.entries(satdikBreakdown).map(([satdik, porsi]) => (
-                    <div key={satdik} className="bg-white/60 p-3 rounded-xl border border-indigo-100">
-                      <p className="text-[10px] font-black text-indigo-800 uppercase truncate mb-1">{satdik}</p>
-                      <div className="flex gap-2 text-[10px] font-bold">
-                        {porsi.Prasmanan > 0 && <span className="bg-rose-100 text-rose-700 px-2 py-0.5 rounded">🍲 P: {porsi.Prasmanan}</span>}
-                        {porsi.Box > 0 && <span className="bg-amber-100 text-amber-700 px-2 py-0.5 rounded">📦 B: {porsi.Box}</span>}
+                  Object.entries(satdikBreakdown).map(([satdik, porsi]) => {
+                    const isKBRA = satdik === 'Kelompok Bermain' || satdik === 'Raudhatul Athfal';
+                    return (
+                      <div key={satdik} className="bg-white p-3 rounded-xl border border-indigo-100 shadow-sm mb-2">
+                        <p className="text-[10px] font-black text-indigo-800 uppercase tracking-widest mb-2 border-b border-indigo-50 pb-1">{satdik}</p>
+                        <div className="flex flex-col gap-2 text-[10px] font-bold">
+                          {porsi.PrasmananVendor > 0 && (
+                            isKBRA ? (
+                              <div className="flex flex-col gap-1.5">
+                                <span className="bg-rose-50 text-rose-700 px-2 py-1.5 rounded-lg border border-rose-200 shadow-sm flex justify-between">
+                                  <span>🍲 Order Vendor (Efisiensi)</span>
+                                  <span className="font-black text-rose-800">{porsi.PrasmananVendor} Porsi</span>
+                                </span>
+                                <span className="bg-emerald-50 text-emerald-700 px-2 py-1.5 rounded-lg border border-emerald-200 shadow-sm flex justify-between">
+                                  <span>🍽️ Siapkan Dapur (Real Siswa)</span>
+                                  <span className="font-black text-emerald-800">{porsi.PrasmananDapur} Porsi</span>
+                                </span>
+                              </div>
+                            ) : (
+                              <span className="bg-rose-100 text-rose-700 px-2 py-1 rounded-lg w-fit">🍲 Prasmanan: {porsi.PrasmananVendor} Porsi</span>
+                            )
+                          )}
+                          {porsi.Box > 0 && <span className="bg-amber-100 text-amber-700 px-2 py-1 rounded-lg w-fit">📦 Box: {porsi.Box} Porsi</span>}
+                        </div>
                       </div>
-                    </div>
-                  ))
+                    );
+                  })
                 )}
               </div>
 
