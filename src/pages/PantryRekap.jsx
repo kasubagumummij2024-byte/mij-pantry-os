@@ -121,17 +121,19 @@ export default function PantryRekap() {
   
   const satdikBreakdown = todayOrders.reduce((acc, o) => {
     if (!acc[o.satdik_id]) acc[o.satdik_id] = { PrasmananVendor: 0, PrasmananDapur: 0, Box: 0, Kompensasi: 0 };
-    
+   
     const porsiVendor = getPorsiMasak(o);
-    const porsiDapur = o.total_netto || 0; 
-    const isPrasmanan = o.serve_type?.toLowerCase().includes('prasmanan');
-    const isKompensasi = o.serve_type?.toLowerCase().includes('kompensasi');
-    
-    if (isPrasmanan) {
+    const porsiDapur = o.total_netto || 0;
+   
+    const serveType = (o.serve_type || '').toLowerCase();
+    const isKompensasi = serveType.includes('kompensasi');
+    const isPrasmanan = serveType.includes('prasmanan') && !isKompensasi;
+   
+    if (isKompensasi) {
+      acc[o.satdik_id].Kompensasi += porsiVendor;
+    } else if (isPrasmanan) {
       acc[o.satdik_id].PrasmananVendor += porsiVendor;
       acc[o.satdik_id].PrasmananDapur += porsiDapur;
-    } else if (isKompensasi) {
-      acc[o.satdik_id].Kompensasi += porsiVendor;
     } else {
       acc[o.satdik_id].Box += porsiVendor;
     }
@@ -447,25 +449,25 @@ export default function PantryRekap() {
                       <div key={satdik} className="bg-white p-3 rounded-xl border border-indigo-100 shadow-sm mb-2">
                         <p className="text-[10px] font-black text-indigo-800 uppercase tracking-widest mb-2 border-b border-indigo-50 pb-1">{satdik}</p>
                         <div className="flex flex-col gap-2 text-[10px] font-bold">
-                          {porsi.PrasmananVendor > 0 && (
-                            isKBRA ? (
-                              <div className="flex flex-col gap-1.5">
-                                <span className="bg-rose-50 text-rose-700 px-2 py-1.5 rounded-lg border border-rose-200 shadow-sm flex justify-between">
-                                  <span>🍲 Order Vendor (Efisiensi)</span>
-                                  <span className="font-black text-rose-800">{porsi.PrasmananVendor} Porsi</span>
-                                </span>
-                                <span className="bg-emerald-50 text-emerald-700 px-2 py-1.5 rounded-lg border border-emerald-200 shadow-sm flex justify-between">
-                                  <span>🍽️ Siapkan Dapur (Real Siswa)</span>
-                                  <span className="font-black text-emerald-800">{porsi.PrasmananDapur} Porsi</span>
-                                </span>
-                              </div>
-                            ) : (
-                              <span className="bg-rose-100 text-rose-700 px-2 py-1 rounded-lg w-fit">🍲 Prasmanan: {porsi.PrasmananVendor} Porsi</span>
-                            )
-                          )}
-                          {porsi.Box > 0 && <span className="bg-amber-100 text-amber-700 px-2 py-1 rounded-lg w-fit">📦 Box Reguler: {porsi.Box} Porsi</span>}
-                          {porsi.Kompensasi > 0 && <span className="bg-purple-100 text-purple-700 px-2 py-1 rounded-lg w-fit border border-purple-200">🎁 Kompensasi: {porsi.Kompensasi} Box</span>}
-                        </div>
+                        {porsi.PrasmananVendor > 0 && (
+                          isKBRA ? (
+                            <div className="flex flex-col gap-1.5">
+                              <span className="bg-rose-50 text-rose-700 px-2 py-1.5 rounded-lg border border-rose-200 shadow-sm flex justify-between">
+                                <span>🍲 Order Vendor (Efisiensi)</span>
+                                <span className="font-black text-rose-800">{porsi.PrasmananVendor} Porsi</span>
+                              </span>
+                              <span className="bg-emerald-50 text-emerald-700 px-2 py-1.5 rounded-lg border border-emerald-200 shadow-sm flex justify-between">
+                                <span>🍽️ Siapkan Dapur (Real Siswa)</span>
+                                <span className="font-black text-emerald-800">{porsi.PrasmananDapur} Porsi</span>
+                              </span>
+                            </div>
+                          ) : (
+                            <span className="bg-rose-100 text-rose-700 px-2 py-1 rounded-lg w-fit">🍲 Prasmanan: {porsi.PrasmananVendor} Porsi</span>
+                          )
+                        )}
+                        {porsi.Box > 0 && <span className="bg-amber-100 text-amber-700 px-2 py-1 rounded-lg w-fit">📦 Box: {porsi.Box} Porsi</span>}
+                        {porsi.Kompensasi > 0 && <span className="bg-purple-100 text-purple-700 px-2 py-1 rounded-lg w-fit">🎁 Kompensasi: {porsi.Kompensasi} Porsi</span>}
+                      </div>
                       </div>
                     );
                   })

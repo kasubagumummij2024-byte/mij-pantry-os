@@ -6,15 +6,16 @@ export default function PantryQC() {
   const [vendors, setVendors] = useState([]);
   const [selectedVendor, setSelectedVendor] = useState('');
   
-  // State Target & ID PO dari database vendor_orders
+  // State Target & ID PO dari database vendor_orders (Termasuk Kompensasi)
   const [currentOrderId, setCurrentOrderId] = useState(null);
-  const [expectedPorsi, setExpectedPorsi] = useState({ box: 0, prasmanan: 0 });
+  const [expectedPorsi, setExpectedPorsi] = useState({ box: 0, prasmanan: 0, kompensasi: 0 });
   const [qcStatus, setQcStatus] = useState('Menunggu');
   const [loading, setLoading] = useState(false);
 
-  // Form QC State
+  // Form QC State (Termasuk Kompensasi Diterima)
   const [receivedBox, setReceivedBox] = useState(0);
   const [receivedPrasmanan, setReceivedPrasmanan] = useState(0);
+  const [receivedKompensasi, setReceivedKompensasi] = useState(0);
   const [condition, setCondition] = useState('Baik & Lengkap');
   const [notes, setNotes] = useState('');
 
@@ -37,7 +38,7 @@ export default function PantryQC() {
     if (data) setVendors(data);
   };
 
-  // MESIN PENARIK DATA PO (Jauh lebih ringan karena langsung ambil dari vendor_orders)
+  // MESIN PENARIK DATA PO (Termasuk Kompensasi)
   useEffect(() => {
     const fetchTargetPO = async () => {
       if (!selectedVendor) {
@@ -56,24 +57,29 @@ export default function PantryQC() {
 
         if (poData) {
           setCurrentOrderId(poData.id);
-          setExpectedPorsi({ box: poData.box_qty || 0, prasmanan: poData.prasmanan_qty || 0 });
+          setExpectedPorsi({ 
+            box: poData.box_qty || 0, 
+            prasmanan: poData.prasmanan_qty || 0,
+            kompensasi: poData.kompensasi_qty || 0 
+          });
           setQcStatus(poData.qc_status || 'Menunggu');
           
           // Jika sudah pernah di-QC, tampilkan data lamanya
           if (poData.qc_status === 'Selesai') {
             setReceivedBox(poData.actual_box_qty || 0);
             setReceivedPrasmanan(poData.actual_prasmanan_qty || 0);
-            setNotes(poData.qc_notes ? poData.qc_notes.replace(/^\[.*?\]\s*/, '') : ''); // Hapus tag kondisi saat diload
+            setReceivedKompensasi(poData.actual_kompensasi_qty || 0);
+            setNotes(poData.qc_notes ? poData.qc_notes.replace(/^\[.*?\]\s*/, '') : '');
           } else {
-            // Default isi form dengan expected porsi agar admin tidak capek ngetik jika pas
+            // Default isi form dengan expected porsi
             setReceivedBox(poData.box_qty || 0);
             setReceivedPrasmanan(poData.prasmanan_qty || 0);
+            setReceivedKompensasi(poData.kompensasi_qty || 0);
             setNotes('');
           }
         } else {
-          // Jika tidak ada PO hari ini untuk vendor tsb
           setCurrentOrderId(null);
-          setExpectedPorsi({ box: 0, prasmanan: 0 });
+          setExpectedPorsi({ box: 0, prasmanan: 0, kompensasi: 0 });
           resetForm();
         }
       } catch (error) {
@@ -89,6 +95,7 @@ export default function PantryQC() {
   const resetForm = () => {
     setReceivedBox(0); 
     setReceivedPrasmanan(0); 
+    setReceivedKompensasi(0);
     setNotes(''); 
     setCondition('Baik & Lengkap');
     setQcStatus('Menunggu');
@@ -100,17 +107,19 @@ export default function PantryQC() {
     
     setLoading(true);
     try {
-      // Kalkulasi jumlah cacat/selisih otomatis
+      // Kalkulasi jumlah cacat/selisih otomatis (Termasuk Kompensasi)
       const defectBox = Math.max(0, expectedPorsi.box - receivedBox);
       const defectPras = Math.max(0, expectedPorsi.prasmanan - receivedPrasmanan);
-      const totalDefect = defectBox + defectPras;
+      const defectKomp = Math.max(0, expectedPorsi.kompensasi - receivedKompensasi);
+      const totalDefect = defectBox + defectPras + defectKomp;
 
       const finalNotes = `[${condition}] ${notes}`.trim();
 
-      // UPDATE DATA KE DATABASE UNTUK BILLING NANTI
+      // UPDATE DATA KE DATABASE (Termasuk Actual Kompensasi)
       const { error } = await supabase.from('vendor_orders').update({
         actual_box_qty: receivedBox,
         actual_prasmanan_qty: receivedPrasmanan,
+        actual_kompensasi_qty: receivedKompensasi,
         defect_qty: totalDefect,
         qc_notes: finalNotes,
         qc_status: 'Selesai'
@@ -118,7 +127,7 @@ export default function PantryQC() {
 
       if (error) throw error;
       
-      alert(`✅ Laporan QC berhasil dikunci ke sistem!\n\nBox Diterima: ${receivedBox} / ${expectedPorsi.box}\nPrasmanan Diterima: ${receivedPrasmanan} / ${expectedPorsi.prasmanan}`);
+      alert(`✅ Laporan QC berhasil dikunci ke sistem!\n\n📦 Box: ${receivedBox} / ${expectedPorsi.box}\n🍲 Prasmanan: ${receivedPrasmanan} / ${expectedPorsi.prasmanan}\n🎁 Kompensasi: ${receivedKompensasi} / ${expectedPorsi.kompensasi}`);
       setQcStatus('Selesai');
       
     } catch (error) {
@@ -143,23 +152,27 @@ export default function PantryQC() {
           </select>
 
           {selectedVendor ? (
-            <div className="bg-slate-800 p-6 rounded-2xl border border-slate-700 z-10 animate-fade-in">
-              <div className="flex justify-between items-center mb-4">
+            <div className="bg-slate-800 p-6 rounded-2xl border border-slate-700 z-10 animate-fade-in space-y-4">
+              <div className="flex justify-between items-center">
                 <p className="text-xs font-medium text-slate-400">Target PO Hari Ini:</p>
                 {qcStatus === 'Selesai' && <span className="text-[9px] bg-emerald-500/20 text-emerald-400 px-2 py-1 rounded uppercase font-bold tracking-widest">Tervalidasi ✅</span>}
               </div>
-              <div className="flex gap-4">
-                <div className="flex-1 bg-slate-900 p-4 rounded-xl border border-slate-700/50 text-center">
-                  <p className="text-[10px] font-extrabold text-slate-500 uppercase">Total Box</p>
-                  <p className="text-3xl font-black text-white">{loading ? '...' : expectedPorsi.box}</p>
+              <div className="grid grid-cols-3 gap-2">
+                <div className="bg-slate-900 p-3 rounded-xl border border-slate-700/50 text-center">
+                  <p className="text-[9px] font-extrabold text-slate-500 uppercase">Box</p>
+                  <p className="text-2xl font-black text-white">{loading ? '...' : expectedPorsi.box}</p>
                 </div>
-                <div className="flex-1 bg-slate-900 p-4 rounded-xl border border-slate-700/50 text-center">
-                  <p className="text-[10px] font-extrabold text-slate-500 uppercase">Total Prasmanan</p>
-                  <p className="text-3xl font-black text-white">{loading ? '...' : expectedPorsi.prasmanan}</p>
+                <div className="bg-slate-900 p-3 rounded-xl border border-slate-700/50 text-center">
+                  <p className="text-[9px] font-extrabold text-slate-500 uppercase">Prasmanan</p>
+                  <p className="text-2xl font-black text-white">{loading ? '...' : expectedPorsi.prasmanan}</p>
+                </div>
+                <div className="bg-slate-900 p-3 rounded-xl border border-slate-700/50 text-center">
+                  <p className="text-[9px] font-extrabold text-purple-400 uppercase">Kompensasi</p>
+                  <p className="text-2xl font-black text-purple-300">{loading ? '...' : expectedPorsi.kompensasi}</p>
                 </div>
               </div>
               {!currentOrderId && !loading && (
-                <p className="text-[10px] text-rose-400 mt-4 font-bold text-center">⚠️ Belum ada PO di-generate untuk vendor ini hari ini.</p>
+                <p className="text-[10px] text-rose-400 mt-2 font-bold text-center">⚠️ Belum ada PO di-generate untuk vendor ini hari ini.</p>
               )}
             </div>
           ) : (
@@ -171,7 +184,6 @@ export default function PantryQC() {
 
         {/* KOLOM KANAN: FORM VALIDASI */}
         <div className="lg:col-span-2 bg-white p-8 rounded-[2rem] shadow-sm border border-slate-100 flex flex-col relative">
-          {/* Layer Transparan jika belum pilih vendor atau belum ada PO */}
           {(!selectedVendor || !currentOrderId) && (
             <div className="absolute inset-0 bg-white/60 backdrop-blur-sm z-20 rounded-[2rem] flex items-center justify-center">
               <p className="font-bold text-slate-400">Silakan pilih vendor yang memiliki jadwal PO hari ini.</p>
@@ -180,19 +192,26 @@ export default function PantryQC() {
 
           <h3 className="text-xl font-bold text-slate-800 mb-8 border-b border-slate-100 pb-4">Cek Fisik & Validasi Kedatangan</h3>
 
-          <div className="grid grid-cols-2 gap-6 mb-8">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8">
             <div>
               <label className="block text-center text-xs font-extrabold text-orange-500 uppercase tracking-widest mb-3">📦 Box Diterima</label>
-              <input type="number" min="0" value={receivedBox} onChange={(e) => setReceivedBox(parseInt(e.target.value) || 0)} className="w-full text-center text-4xl font-black px-6 py-8 bg-orange-50 border border-orange-100 rounded-3xl outline-none focus:ring-4 focus:ring-orange-500/20 text-orange-700 transition-all" />
+              <input type="number" min="0" value={receivedBox} onChange={(e) => setReceivedBox(parseInt(e.target.value) || 0)} className="w-full text-center text-3xl font-black px-4 py-6 bg-orange-50 border border-orange-100 rounded-3xl outline-none focus:ring-4 focus:ring-orange-500/20 text-orange-700 transition-all" />
               {expectedPorsi.box > 0 && receivedBox !== expectedPorsi.box && (
                 <p className="text-[10px] font-bold text-rose-500 mt-2 text-center">⚠️ Selisih {Math.abs(expectedPorsi.box - receivedBox)} Box</p>
               )}
             </div>
             <div>
               <label className="block text-center text-xs font-extrabold text-blue-500 uppercase tracking-widest mb-3">🍲 Prasmanan Diterima</label>
-              <input type="number" min="0" value={receivedPrasmanan} onChange={(e) => setReceivedPrasmanan(parseInt(e.target.value) || 0)} className="w-full text-center text-4xl font-black px-6 py-8 bg-blue-50 border border-blue-100 rounded-3xl outline-none focus:ring-4 focus:ring-blue-500/20 text-blue-700 transition-all" />
+              <input type="number" min="0" value={receivedPrasmanan} onChange={(e) => setReceivedPrasmanan(parseInt(e.target.value) || 0)} className="w-full text-center text-3xl font-black px-4 py-6 bg-blue-50 border border-blue-100 rounded-3xl outline-none focus:ring-4 focus:ring-blue-500/20 text-blue-700 transition-all" />
               {expectedPorsi.prasmanan > 0 && receivedPrasmanan !== expectedPorsi.prasmanan && (
                 <p className="text-[10px] font-bold text-rose-500 mt-2 text-center">⚠️ Selisih {Math.abs(expectedPorsi.prasmanan - receivedPrasmanan)} Porsi</p>
+              )}
+            </div>
+            <div>
+              <label className="block text-center text-xs font-extrabold text-purple-600 uppercase tracking-widest mb-3">🎁 Kompensasi Diterima</label>
+              <input type="number" min="0" value={receivedKompensasi} onChange={(e) => setReceivedKompensasi(parseInt(e.target.value) || 0)} className="w-full text-center text-3xl font-black px-4 py-6 bg-purple-50 border border-purple-100 rounded-3xl outline-none focus:ring-4 focus:ring-purple-500/20 text-purple-700 transition-all" />
+              {expectedPorsi.kompensasi > 0 && receivedKompensasi !== expectedPorsi.kompensasi && (
+                <p className="text-[10px] font-bold text-rose-500 mt-2 text-center">⚠️ Selisih {Math.abs(expectedPorsi.kompensasi - receivedKompensasi)} Porsi</p>
               )}
             </div>
           </div>
