@@ -52,6 +52,10 @@ export default function WakasisLayout({ children, title }) {
             <Link to="/wakasis/order" className={getMenuClass('/wakasis/order')}>
               <span className="text-lg">📝</span> Pesanan Pekanan
             </Link>
+            {/* 🌟 MENU BARU: KLAIM KOMPENSASI (Tampil Mencolok) */}
+            <Link to="/wakasis/kompensasi" className={getMenuClass('/wakasis/kompensasi')}>
+              <span className="text-lg">🚨</span> Kompensasi PJJ
+            </Link>
             <Link to="/wakasis/history" className={getMenuClass('/wakasis/history')}>
               <span className="text-lg">🕒</span> Riwayat Pesanan
             </Link>

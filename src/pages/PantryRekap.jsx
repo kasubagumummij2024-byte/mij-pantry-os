@@ -5,6 +5,7 @@ import * as XLSX from 'xlsx';
 import Swal from 'sweetalert2';
 
 export default function PantryRekap() {
+  const [kompensasiAlerts, setKompensasiAlerts] = useState([]);
   const [activeTab, setActiveTab] = useState('harian');
   const [orders, setOrders] = useState([]);
   const [extraData, setExtraData] = useState({ pegawai_hadir: 0, pegawai_izin: 0, tamu: 0, pekerja_lepas: 0, snack_request: '', pegawai_izin_notes: '' });
@@ -20,13 +21,11 @@ export default function PantryRekap() {
   const [bulkEffModal, setBulkEffModal] = useState({ isOpen: false, startDate: '', endDate: '', newEff: 80 });
   const [isSubmittingBulk, setIsSubmittingBulk] = useState(false);
 
-  // --- STATE BARU: SUNTIK KOMPENSASI ---
-  const [injectModal, setInjectModal] = useState({ isOpen: false, targetDate: '' });
-  const [isInjecting, setIsInjecting] = useState(false);
-
   const [filterDate, setFilterDate] = useState('');
   const [filterSatdik, setFilterSatdik] = useState('');
   const [filterClass, setFilterClass] = useState('');
+  const [filterServeType, setFilterServeType] = useState('');
+  const [filterStatus, setFilterStatus] = useState(''); // 🌟 TAMBAHAN BARU
   const [currentPage, setCurrentPage] = useState(1);
   const itemsPerPage = 10;
 
@@ -96,6 +95,14 @@ export default function PantryRekap() {
     } catch (error) {
       console.error("Gagal memuat data:", error.message);
     } finally {
+      // Tarik peringatan pesanan kompensasi baru dari Wakasis
+      const { data: kompAlertData } = await supabase
+        .from('orders')
+        .select('*')
+        .eq('serve_type', 'Snack Box Kompensasi')
+        .gte('order_date', today)
+        .eq('status', 'Menunggu');
+      setKompensasiAlerts(kompAlertData || []);
       setLoading(false);
     }
   };
@@ -144,7 +151,13 @@ export default function PantryRekap() {
     const matchDate = filterDate ? o.order_date === filterDate : true;
     const matchSatdik = filterSatdik ? (o.satdik_id || '').toLowerCase().includes(filterSatdik.toLowerCase()) : true;
     const matchClass = filterClass ? (o.class_name || '').toLowerCase().includes(filterClass.toLowerCase()) : true;
-    return matchDate && matchSatdik && matchClass;
+    const matchServeType = filterServeType ? o.serve_type === filterServeType : true; 
+    
+    // 🌟 LOGIKA FILTER STATUS (Anggap data kosong sebagai 'Menunggu')
+    const currentStatus = o.status || 'Menunggu';
+    const matchStatus = filterStatus ? currentStatus === filterStatus : true;
+
+    return matchDate && matchSatdik && matchClass && matchServeType && matchStatus;
   });
 
   const totalPages = Math.ceil(filteredOrders.length / itemsPerPage) || 1;
@@ -302,83 +315,6 @@ export default function PantryRekap() {
     }
   };
 
-  // --- LOGIKA BARU: FUNGSI SUNTIK KOMPENSASI MASSAL (Kecuali Kepegawaian) ---
-  const handleBulkInjectKompensasi = async () => {
-    if (!injectModal.targetDate) return Swal.fire('Error', 'Pilih tanggal kompensasi terlebih dahulu!', 'error');
-
-    setIsInjecting(true);
-    try {
-      // 1. Ambil pesanan asli di tanggal tersebut (Kecuali Kompensasi DAN Kecualikan KEPEGAWAIAN)
-      const { data: baseOrders, error: fetchErr } = await supabase
-        .from('orders')
-        .select('*')
-        .eq('order_date', injectModal.targetDate)
-        .neq('serve_type', 'Snack Box Kompensasi')
-        .neq('satdik_id', 'KEPEGAWAIAN'); // 🌟 Staf/Pegawai otomatis disaring & tidak ikut disuntik
-        
-      if (fetchErr) throw fetchErr;
-
-      if (!baseOrders || baseOrders.length === 0) {
-        Swal.fire('Info', 'Tidak ada pesanan reguler siswa di tanggal tersebut untuk digandakan.', 'info');
-        setIsInjecting(false);
-        return;
-      }
-
-      // 2. Pengecekan Duplikasi
-      const { data: existingKompensasi } = await supabase
-        .from('orders')
-        .select('id')
-        .eq('order_date', injectModal.targetDate)
-        .eq('serve_type', 'Snack Box Kompensasi');
-
-      if (existingKompensasi && existingKompensasi.length > 0) {
-         const proceed = await Swal.fire({
-           title: 'Peringatan Duplikasi',
-           text: `Sudah ada ${existingKompensasi.length} baris kompensasi siswa di tanggal ini. Tetap lanjutkan suntik ulang?`,
-           icon: 'warning',
-           showCancelButton: true,
-           confirmButtonText: 'Ya, Suntik Paksa'
-         });
-         if (!proceed.isConfirmed) {
-           setIsInjecting(false);
-           return;
-         }
-      }
-
-      // 3. Gandakan Data Siswa Saja (Bypass ID agar di-generate otomatis oleh Supabase)
-      const payloads = baseOrders.map(o => {
-        const { id, created_at, ...rest } = o;
-        return {
-          ...rest,
-          serve_type: 'Snack Box Kompensasi',
-          special_request: 'Kompensasi PJJ (Otomatis)',
-          status: 'Diproses', // Otomatis siap QC
-          porsi_masak: o.total_netto // Porsi 100% untuk siswa
-        };
-      });
-
-      // 4. Masukkan ke Database
-      const { error: insertErr } = await supabase.from('orders').insert(payloads);
-      if (insertErr) throw insertErr;
-
-      Swal.fire({
-        icon: 'success',
-        title: 'Suntik Kompensasi Siswa Berhasil!',
-        text: `${payloads.length} kelas siswa berhasil ditambahkan jatah Snack Box Kompensasi (Kepegawaian aman).`,
-        timer: 3500,
-        showConfirmButton: false
-      });
-
-      setInjectModal({ isOpen: false, targetDate: '' });
-      fetchData();
-
-    } catch (error) {
-      Swal.fire('Gagal', 'Terjadi kesalahan saat menyuntik data: ' + error.message, 'error');
-    } finally {
-      setIsInjecting(false);
-    }
-  };
-
   const handleExportExcel = () => {
     if (orders.length === 0) return Swal.fire('Data Kosong', 'Tidak ada data untuk diekspor', 'info');
     
@@ -403,6 +339,13 @@ export default function PantryRekap() {
 
   const tabClass = (name) => `px-6 py-3 rounded-2xl font-bold text-sm transition-all duration-300 ${activeTab === name ? "bg-orange-500 text-white shadow-md shadow-orange-500/30" : "bg-white text-slate-500 hover:bg-orange-50 border border-slate-100"}`;
 
+  // Mengelompokkan alert kompensasi berdasarkan tanggal pesanan (order_date)
+  const groupedAlerts = kompensasiAlerts.reduce((acc, curr) => {
+    if (!acc[curr.order_date]) acc[curr.order_date] = [];
+    acc[curr.order_date].push(curr);
+    return acc;
+  }, {});
+
   const formatTanggalIndo = (tgl) => {
     if (!tgl) return '';
     return new Date(tgl + 'T00:00:00').toLocaleDateString('id-ID', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
@@ -415,6 +358,48 @@ export default function PantryRekap() {
         <button onClick={() => setActiveTab('pekanan')} className={tabClass('pekanan')}>📅 Proyeksi Pekanan</button>
         <button onClick={() => setActiveTab('bulanan')} className={tabClass('bulanan')}>📁 Ekspor Bulanan</button>
       </div>
+
+      {/* 🚨 ALARM RAKSASA FORCE MAJEURE (SMART ALERT) 🚨 */}
+      {activeTab === 'harian' && kompensasiAlerts.length > 0 && (
+        <div className="bg-gradient-to-r from-rose-600 to-rose-500 p-6 md:p-8 rounded-[2rem] shadow-xl shadow-rose-500/30 mb-8 border border-rose-400">
+          <div className="flex items-start md:items-center gap-4 mb-6 border-b border-white/20 pb-4">
+            <div className="bg-white/20 p-3 rounded-2xl animate-pulse">
+              <span className="text-4xl block">🚨</span>
+            </div>
+            <div className="text-white">
+              <h4 className="font-black text-2xl uppercase tracking-widest drop-shadow-sm">Tindakan Cepat!</h4>
+              <p className="text-sm font-medium mt-1 text-rose-50">Wakasis telah mengajukan Snack Box Kompensasi baru. Segera QC untuk proses Vendor.</p>
+            </div>
+          </div>
+          
+          {/* Flex Wrap agar rapi jika cardnya sedikit (tidak melar seperti di SS 1) */}
+          <div className="flex flex-wrap gap-4">
+            {Object.entries(groupedAlerts).map(([date, items]) => (
+              <div key={date} className="bg-white p-5 rounded-2xl flex flex-col justify-between w-full sm:w-[280px] shadow-sm border border-rose-100">
+                <div className="mb-4">
+                  <p className="text-[10px] font-black text-rose-400 uppercase tracking-widest mb-1">Target Distribusi</p>
+                  <p className="font-black text-slate-800 text-lg">{formatTanggalIndo(date)}</p>
+                  <p className="text-xs font-bold text-rose-600 bg-rose-50 px-2 py-1 rounded-md inline-block mt-2">
+                    {items.length} Kelas Menunggu QC
+                  </p>
+                </div>
+                <button 
+                  onClick={() => {
+                    setActiveTab('pekanan'); 
+                    setFilterDate(date); 
+                    setFilterServeType('Snack Box Kompensasi'); 
+                    setFilterStatus('Menunggu'); // 🌟 SET OTOMATIS HANYA TAMPILKAN YANG BELUM QC!
+                    setCurrentPage(1);
+                  }} 
+                  className="py-2.5 bg-rose-600 hover:bg-rose-700 text-white font-black rounded-xl shadow-md text-xs uppercase tracking-wider active:scale-95 transition-all w-full"
+                >
+                  Buka & Filter Data ➡️
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {activeTab === 'harian' && (
         <div className="bg-white p-8 rounded-[2rem] shadow-sm shadow-slate-200/50 border border-white/60 animate-fade-in space-y-8">
@@ -575,14 +560,6 @@ export default function PantryRekap() {
             <h3 className="text-xl font-bold text-slate-800 flex items-center gap-2"><span>📅</span> Proyeksi Pesanan Pekanan</h3>
             
             <div className="flex flex-wrap items-center gap-3 w-full md:w-auto">
-              
-              {/* TOMBOL BARU: SUNTIK KOMPENSASI */}
-              <button 
-                onClick={() => setInjectModal({ isOpen: true, targetDate: filterDate || today })}
-                className="px-5 py-2.5 font-bold text-sm rounded-xl shadow-md transition-all flex items-center gap-2 bg-amber-500 hover:bg-amber-600 text-white shadow-amber-500/30 active:scale-95 flex-1 md:flex-none justify-center"
-              >
-                🎁 Suntik Kompensasi
-              </button>
 
               <button 
                 onClick={() => setBulkEffModal({ isOpen: true, startDate: filterDate || today, endDate: '', newEff: kbRaPct })}
@@ -611,11 +588,49 @@ export default function PantryRekap() {
             </div>
           )}
           
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6 bg-slate-50 p-6 rounded-3xl border border-slate-100">
-            <div><label className="block text-[10px] font-extrabold text-slate-400 uppercase tracking-widest mb-1.5">Filter Tanggal</label><input type="date" value={filterDate} onChange={(e) => {setFilterDate(e.target.value); setCurrentPage(1);}} className="w-full px-4 py-2.5 bg-white border border-slate-200 rounded-xl text-sm font-bold text-slate-600 outline-none focus:ring-2 focus:ring-orange-500/20" /></div>
-            <div><label className="block text-[10px] font-extrabold text-slate-400 uppercase tracking-widest mb-1.5">Filter Unit (Satdik)</label><input type="text" placeholder="Cari MI, MTs, MA..." value={filterSatdik} onChange={(e) => {setFilterSatdik(e.target.value); setCurrentPage(1);}} className="w-full px-4 py-2.5 bg-white border border-slate-200 rounded-xl text-sm font-bold text-slate-600 outline-none focus:ring-2 focus:ring-orange-500/20" /></div>
-            <div><label className="block text-[10px] font-extrabold text-slate-400 uppercase tracking-widest mb-1.5">Filter Kelas</label><input type="text" placeholder="Cari 10-A, 7-B..." value={filterClass} onChange={(e) => {setFilterClass(e.target.value); setCurrentPage(1);}} className="w-full px-4 py-2.5 bg-white border border-slate-200 rounded-xl text-sm font-bold text-slate-600 outline-none focus:ring-2 focus:ring-orange-500/20" /></div>
-            <div className="md:col-span-3 flex justify-end"><button onClick={() => {setFilterDate(''); setFilterSatdik(''); setFilterClass(''); setCurrentPage(1);}} className="text-xs font-bold text-slate-400 hover:text-orange-500 transition">↻ Reset Filter</button></div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-4 mb-6 bg-slate-50 p-6 rounded-3xl border border-slate-100">
+            <div>
+              <label className="block text-[10px] font-extrabold text-slate-400 uppercase tracking-widest mb-1.5">Tanggal</label>
+              <input type="date" value={filterDate} onChange={(e) => {setFilterDate(e.target.value); setCurrentPage(1);}} className="w-full px-4 py-2.5 bg-white border border-slate-200 rounded-xl text-sm font-bold text-slate-600 outline-none focus:ring-2 focus:ring-orange-500/20" />
+            </div>
+            <div>
+              <label className="block text-[10px] font-extrabold text-slate-400 uppercase tracking-widest mb-1.5">Unit (Satdik)</label>
+              <input type="text" placeholder="Cari MI, MTs..." value={filterSatdik} onChange={(e) => {setFilterSatdik(e.target.value); setCurrentPage(1);}} className="w-full px-4 py-2.5 bg-white border border-slate-200 rounded-xl text-sm font-bold text-slate-600 outline-none focus:ring-2 focus:ring-orange-500/20" />
+            </div>
+            <div>
+              <label className="block text-[10px] font-extrabold text-slate-400 uppercase tracking-widest mb-1.5">Kelas</label>
+              <input type="text" placeholder="Cari 10-A, 7-B..." value={filterClass} onChange={(e) => {setFilterClass(e.target.value); setCurrentPage(1);}} className="w-full px-4 py-2.5 bg-white border border-slate-200 rounded-xl text-sm font-bold text-slate-600 outline-none focus:ring-2 focus:ring-orange-500/20" />
+            </div>
+            <div>
+              <label className="block text-[10px] font-extrabold text-slate-400 uppercase tracking-widest mb-1.5">Jenis Sajian</label>
+              <select value={filterServeType} onChange={(e) => {setFilterServeType(e.target.value); setCurrentPage(1);}} className="w-full px-4 py-2.5 bg-white border border-slate-200 rounded-xl text-sm font-bold text-slate-600 outline-none focus:ring-2 focus:ring-orange-500/20">
+                <option value="">Semua Jenis</option>
+                <option value="Snack Box Kompensasi">Kompensasi PJJ</option>
+                <option value="Prasmanan">Prasmanan</option>
+                <option value="Kotak">Kotak (Box)</option>
+              </select>
+            </div>
+            
+            {/* 🌟 TAMBAHAN: DROPDOWN FILTER STATUS */}
+            <div>
+              <label className="block text-[10px] font-extrabold text-slate-400 uppercase tracking-widest mb-1.5">Status QC</label>
+              <select value={filterStatus} onChange={(e) => {setFilterStatus(e.target.value); setCurrentPage(1);}} className="w-full px-4 py-2.5 bg-white border border-slate-200 rounded-xl text-sm font-bold text-slate-600 outline-none focus:ring-2 focus:ring-orange-500/20">
+                <option value="">Semua Status</option>
+                <option value="Menunggu">⏳ Menunggu QC</option>
+                <option value="Diproses">✅ Sudah Diproses</option>
+              </select>
+            </div>
+            
+            <div className="sm:col-span-2 md:col-span-3 xl:col-span-5 flex justify-end">
+              <button 
+                onClick={() => {
+                  setFilterDate(''); setFilterSatdik(''); setFilterClass(''); setFilterServeType(''); setFilterStatus(''); setCurrentPage(1);
+                }} 
+                className="text-xs font-bold text-slate-400 hover:text-orange-500 transition flex items-center gap-1"
+              >
+                ↻ Reset Semua Filter
+              </button>
+            </div>
           </div>
 
           <div className="overflow-x-auto min-h-[400px]">
@@ -724,26 +739,6 @@ export default function PantryRekap() {
            <h3 className="text-2xl font-bold mb-4 text-slate-800">Export Arsip Keuangan</h3>
            <p className="text-slate-500 mb-6 font-medium text-sm">Laporan Excel akan menyimpan rincian "Porsi Masak" yang dibekukan saat hari H.</p>
            <button onClick={handleExportExcel} className="bg-emerald-500 hover:bg-emerald-600 text-white px-8 py-4 rounded-2xl font-black shadow-lg shadow-emerald-500/30 transition-all active:scale-95">⬇️ Download Rekap (.xlsx)</button>
-        </div>
-      )}
-
-      {/* --- MODAL SUNTIK KOMPENSASI --- */}
-      {injectModal.isOpen && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center z-50 p-4 animate-fade-in">
-          <div className="bg-white rounded-[2rem] w-full max-w-md overflow-hidden shadow-2xl border border-white/20 p-6">
-            <h3 className="text-xl font-black text-slate-800 mb-2 flex items-center gap-2"><span>🎁</span> Suntik Kompensasi PJJ</h3>
-            <p className="text-sm font-medium text-slate-500 mb-6 leading-relaxed">Gandakan otomatis pesanan Wakasis menjadi <b className="text-amber-600">Snack Box Kompensasi</b> untuk tanggal terpilih secara serentak.</p>
-
-            <label className="block text-[10px] font-extrabold text-slate-400 uppercase tracking-widest mb-2">Tanggal Kompensasi</label>
-            <input type="date" value={injectModal.targetDate} onChange={e => setInjectModal({...injectModal, targetDate: e.target.value})} className="w-full px-4 py-3 mb-6 bg-slate-50 border border-slate-200 rounded-xl font-bold text-slate-700 outline-none focus:ring-2 focus:ring-amber-500" />
-
-            <div className="flex gap-3">
-              <button onClick={() => setInjectModal({ isOpen: false, targetDate: '' })} className="flex-1 py-3 bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold text-sm rounded-xl transition">Batal</button>
-              <button onClick={handleBulkInjectKompensasi} disabled={isInjecting} className="flex-1 py-3 bg-amber-500 hover:bg-amber-600 text-white font-bold text-sm rounded-xl shadow-md shadow-amber-500/30 transition active:scale-95 flex items-center justify-center gap-2">
-                {isInjecting ? 'Menyuntik Data...' : '🚀 Gandakan Pesanan'}
-              </button>
-            </div>
-          </div>
         </div>
       )}
 

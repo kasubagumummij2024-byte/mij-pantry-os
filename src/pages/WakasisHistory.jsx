@@ -173,11 +173,24 @@ export default function WakasisHistory() {
                           <span className="font-black text-slate-800 text-xl">{isHoliday ? '🏖️ Libur' : o.total_netto}</span>
                           <span className="font-bold text-slate-500 text-sm">({isHoliday ? '-' : o.serve_type})</span>
                         </div>
-                        {o.special_request && (
-                          <span className="text-[10px] font-bold text-rose-500 bg-rose-50 px-2.5 py-1 rounded border border-rose-100 block w-max mb-3">
-                            📝 {o.special_request}
-                          </span>
+                        
+                        {/* --- 🌟 RENDER CATATAN KHUSUS & KOMPENSASI PJJ --- */}
+                        {o.serve_type === 'Snack Box Kompensasi' ? (
+                          <div className="mt-2 bg-purple-50 border border-purple-200 p-3 rounded-xl w-max max-w-xs shadow-sm">
+                            <span className="text-[10px] font-black text-purple-600 bg-purple-100 px-2 py-1 rounded w-fit uppercase tracking-wider block mb-1">
+                              🎁 Kompensasi PJJ
+                            </span>
+                            <span className="text-[11px] font-bold text-slate-700 block mt-1">Tgl Asal PJJ: {formatTanggalIndo(o.pjj_date)}</span>
+                            <span className="text-[11px] text-slate-600 italic block mt-1 leading-tight">"{o.kompensasi_reason}"</span>
+                          </div>
+                        ) : (
+                          o.special_request && (
+                            <span className="text-[10px] font-bold text-rose-500 bg-rose-50 px-2.5 py-1 rounded border border-rose-100 block w-max mb-3 mt-2">
+                              📝 {o.special_request}
+                            </span>
+                          )
                         )}
+                        {/* ---------------------------------------------- */}
 
                         {/* --- JEJAK AUDIT REVISI DAPUR (ALERT WAKASIS) --- */}
                         {o.is_edited_by_pantry && (

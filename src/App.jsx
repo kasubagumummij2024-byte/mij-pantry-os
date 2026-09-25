@@ -23,6 +23,7 @@ import PramubaktiDashboard from './pages/PramubaktiDashboard';
 import AdminLaporan from './pages/AdminLaporan';
 import AdminAudit from './pages/AdminAudit';
 import WakasisComplaint from './pages/WakasisComplaint';
+import WakasisKompensasi from './pages/WakasisKompensasi';
 import AdminComplaints from './pages/AdminComplaints';
 import ParentPortal from './pages/ParentPortal';
 import VendorBilling from './pages/VendorBilling';
@@ -62,6 +63,8 @@ export default function App() {
         <Route path="/wakasis/order" element={<ProtectedRoute allowedRoles={['satdik', 'admin']}><WakasisOrder/></ProtectedRoute>} />
         <Route path="/wakasis/history" element={<ProtectedRoute allowedRoles={['satdik', 'admin']}><WakasisHistory /></ProtectedRoute>} />
         <Route path="/wakasis/komplain" element={<ProtectedRoute allowedRoles={['satdik', 'admin']}><WakasisComplaint /></ProtectedRoute>} />
+        {/* 🌟 TAMBAHKAN RUTE KOMPENSASI DI SINI */}
+        <Route path="/wakasis/kompensasi" element={<ProtectedRoute allowedRoles={['satdik', 'admin']}><WakasisKompensasi/></ProtectedRoute>} />
 
         {/* =========================================
             4. AREA DAPUR / PANTRY (+ Admin)
