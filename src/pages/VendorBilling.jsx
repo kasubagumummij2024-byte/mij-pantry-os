@@ -102,9 +102,41 @@ export default function VendorBilling() {
 
       if (satdikErr) throw satdikErr;
 
-      // 1. Ekstrak Total Target Kompensasi Harian dari pesanan Wakasis
+      // --- 🌟 1. IDENTIFIKASI OTOMATIS TUGAS VENDOR (RENDAH / TINGGI) ---
+      let handlesPegawai = orders.some(o => (o.target_pegawai || 0) > 0);
+      let handlesRendah = orders.some(o => (o.target_rendah || 0) > 0);
+      let handlesTinggi = orders.some(o => (o.target_tinggi || 0) > 0);
+
+      const allowedTiers = [];
+      if (handlesPegawai) allowedTiers.push('pegawai');
+      if (handlesRendah) allowedTiers.push('rendah');
+      if (handlesTinggi) allowedTiers.push('tinggi');
+
+      // Fungsi penentu tier bawaan masing-masing unit/satdik
+      const getBaseTier = (satdikName, classNameStr = '') => {
+        const name = satdikName.toLowerCase();
+        if (name.includes('kepegawaian') || name.includes('pegawai') || name === 'hrd') return 'pegawai';
+        if (name.includes('tsanawiyah') || name.includes('aliyah') || name === 'mts' || name === 'ma') return 'tinggi';
+        if (name.includes('ibtidaiyah') || name === 'mi') {
+          const cls = classNameStr.toLowerCase();
+          if (cls.includes('4') || cls.includes('5') || cls.includes('6')) return 'tinggi';
+          return 'rendah';
+        }
+        return 'rendah'; // Default untuk KB & RA
+      };
+
+      // Filter: Buang unit/satdik yang bukan jatah vendor ini
+      const validSatdikOrders = satdikOrders.filter(ord => {
+        const rawSatdik = ord.satdik_id || 'Lainnya';
+        const satdikName = rawSatdik === 'KEPEGAWAIAN' ? 'HRD / Kepegawaian' : rawSatdik;
+        const baseTier = getBaseTier(satdikName, ord.class_name);
+        return allowedTiers.includes(baseTier);
+      });
+      // -------------------------------------------------------------------
+
+      // 🌟 2. Ekstrak Total Kompensasi (HANYA DARI UNIT MILIK VENDOR INI)
       let dailyKompensasiMap = {};
-      satdikOrders.forEach(ord => {
+      validSatdikOrders.forEach(ord => {
         if (ord.serve_type === 'Snack Box Kompensasi') {
           const qty = Number(ord.porsi_masak ?? ord.total_netto ?? 0);
           if (!dailyKompensasiMap[ord.order_date]) dailyKompensasiMap[ord.order_date] = 0;
@@ -140,15 +172,16 @@ export default function VendorBilling() {
         const rendahTarget = o.target_rendah || 0;
         const tinggiTarget = o.target_tinggi || 0;
         
-        // Target Kompensasi yg dihitung di step 1
-        const kompTarget = dailyKompensasiMap[tgl] || 0;
-
+        // --- 🌟 3. KOMPENSASI DIAMBIL LANGSUNG DARI INPUT QC BARU ---
+        const kompTarget = o.kompensasi_qty || dailyKompensasiMap[tgl] || 0;
+        const kompValid = (o.actual_kompensasi_qty !== undefined && o.actual_kompensasi_qty !== null) 
+                          ? o.actual_kompensasi_qty 
+                          : Math.round(kompTarget * boxRatio);
+                          
         const pegValid = Math.round(pegTarget * boxRatio);
-        const kompValid = Math.round(kompTarget * boxRatio); // Mengikuti efisiensi Box
         
-        // Porsi sisa untuk Regulernya (agar proporsi tidak rusak)
-        const sisaBoxActual = actualBox - pegValid - kompValid;
-        const sisaBoxTarget = targetBox - pegTarget - kompTarget;
+        const sisaBoxActual = actualBox - pegValid;
+        const sisaBoxTarget = targetBox - pegTarget;
         const subBoxRatio = sisaBoxTarget > 0 ? (Math.max(0, sisaBoxActual) / sisaBoxTarget) : boxRatio;
 
         const rendahValid = Math.round(rendahTarget * (rendahTarget > 0 && rendahTarget <= targetBox ? subBoxRatio : prasRatio));
@@ -172,7 +205,9 @@ export default function VendorBilling() {
 
       Object.keys(dailyDetailsMap).sort().forEach(tgl => {
         const vendorDay = dailyDetailsMap[tgl];
-        const dayOrders = satdikOrders.filter(ord => ord.order_date === tgl);
+        
+        // 🌟 4. LOOPING HANYA PADA SATDIK YANG LOLOS FILTER VENDOR
+        const dayOrders = validSatdikOrders.filter(ord => ord.order_date === tgl);
 
         let satdikMap = {};
 
@@ -185,30 +220,24 @@ export default function VendorBilling() {
           let tier = 'rendah';
           let price = priceRendah;
           let displaySatdikName = satdikName;
-          const classNameStr = (ord.class_name || '').toLowerCase();
+          
+          const baseTier = getBaseTier(satdikName, ord.class_name);
+          tier = baseTier; 
+          
+          if (baseTier === 'pegawai') price = pricePegawai;
+          if (baseTier === 'rendah') {
+             price = priceRendah;
+             displaySatdikName = satdikName.includes('Ibtidaiyah') ? 'Madrasah Ibtidaiyah (Kls 1,2,3)' : satdikName;
+          }
+          if (baseTier === 'tinggi') {
+             price = priceTinggi;
+             displaySatdikName = satdikName.includes('Ibtidaiyah') ? 'Madrasah Ibtidaiyah (Kls 4,5,6)' : satdikName;
+          }
 
-          // 2. KELOMPOKKAN KE TIER KOMPENSASI 
           if (ord.serve_type === 'Snack Box Kompensasi') {
-            tier = 'kompensasi';
+            tier = 'kompensasi'; // Kategori terpisah untuk proporsi pembagian
             price = priceKompensasi;
-            displaySatdikName = satdikName + ' (Komp. Snack Box)';
-          } else if (satdikName === 'HRD / Kepegawaian' || satdikName.toLowerCase().includes('pegawai')) {
-            tier = 'pegawai';
-            price = pricePegawai;
-          } else if (satdikName.includes('Tsanawiyah') || satdikName.includes('Aliyah')) {
-            tier = 'tinggi';
-            price = priceTinggi;
-          } else if (satdikName === 'Madrasah Ibtidaiyah' || satdikName === 'MI') {
-            const isKelasTinggi = classNameStr.includes('4') || classNameStr.includes('5') || classNameStr.includes('6');
-            if (isKelasTinggi) {
-              tier = 'tinggi';
-              price = priceTinggi;
-              displaySatdikName = 'Madrasah Ibtidaiyah (Kls 4,5,6)';
-            } else {
-              tier = 'rendah';
-              price = priceRendah;
-              displaySatdikName = 'Madrasah Ibtidaiyah (Kls 1,2,3)';
-            }
+            displaySatdikName = displaySatdikName + ' (Komp. Snack Box)';
           }
 
           if (!satdikMap[displaySatdikName]) satdikMap[displaySatdikName] = { satdik: displaySatdikName, tier, rawQty: 0, price };
@@ -223,6 +252,7 @@ export default function VendorBilling() {
         let itemsForDay = [];
         Object.values(satdikMap).forEach(item => {
           let finalQty = item.rawQty;
+          
           if (tierTotals[item.tier] > 0) {
             const ratio = item.rawQty / tierTotals[item.tier];
             finalQty = Math.round(vendorDay[item.tier] * ratio);
@@ -241,7 +271,7 @@ export default function VendorBilling() {
       const subPegawai = validPegawai * pricePegawai;
       const subRendah = validRendah * priceRendah;
       const subTinggi = validTinggi * priceTinggi;
-      const subKompensasi = validKompensasi * priceKompensasi; // Total Tagihan Kompensasi
+      const subKompensasi = validKompensasi * priceKompensasi; 
       const subtotal = subPegawai + subRendah + subTinggi + subKompensasi;
 
       setBillingData({
