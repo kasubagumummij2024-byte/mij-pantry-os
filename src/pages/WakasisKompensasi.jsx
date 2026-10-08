@@ -14,35 +14,34 @@ export default function WakasisKompensasi() {
   const [classOrders, setClassOrders] = useState([]);
   const [selectedClasses, setSelectedClasses] = useState([]);
 
-  // Logika Kalender Ketat: Distribusi (Pekan Ini H-1 Jam 12), PJJ (Pekan Lalu)
+  // Logika Kalender Dinamis (Bebas Lintas Pekan)
   const getKompensasiRanges = () => {
     const today = new Date();
     const currentHour = today.getHours();
-    const day = today.getDay(); 
-    const diffToMonday = day === 0 ? -6 : 1 - day;
-    
-    // Batas Pekan Ini (Senin - Jumat)
-    const thisMonday = new Date(today);
-    thisMonday.setDate(today.getDate() + diffToMonday);
-    const thisFriday = new Date(thisMonday);
-    thisFriday.setDate(thisMonday.getDate() + 4);
-    
-    // Batas Pekan Lalu (Senin - Jumat)
-    const lastMonday = new Date(thisMonday);
-    lastMonday.setDate(thisMonday.getDate() - 7);
-    const lastFriday = new Date(lastMonday);
-    lastFriday.setDate(lastMonday.getDate() + 4);
 
-    // LOGIKA H-1 SEBELUM JAM 12.00
+    // 1. LOGIKA H-1 SEBELUM JAM 12.00
     let minAllowed = new Date(today);
-    minAllowed.setDate(today.getDate() + 1); // Default H-1 (Besok)
+    minAllowed.setDate(today.getDate() + 1); // Default Besok
     
     if (currentHour >= 12) {
-      minAllowed.setDate(minAllowed.getDate() + 1); // Jika lewat jam 12, geser ke Lusa (H-2)
+      minAllowed.setDate(minAllowed.getDate() + 1); // Jika lewat jam 12, geser ke Lusa
     }
 
-    // Jika minAllowed melewati hari Jumat pekan ini, form otomatis ditutup
-    const isClosedForThisWeek = minAllowed > thisFriday;
+    // Jika minAllowed jatuh pada hari Sabtu (6) atau Minggu (0), otomatis geser ke Senin
+    if (minAllowed.getDay() === 6) {
+      minAllowed.setDate(minAllowed.getDate() + 2);
+    } else if (minAllowed.getDay() === 0) {
+      minAllowed.setDate(minAllowed.getDate() + 1);
+    }
+
+    // 2. Batas Maksimal Distribusi (Bisa pilih hingga 14 Hari / 2 Pekan ke depan)
+    let maxAllowed = new Date(minAllowed);
+    maxAllowed.setDate(maxAllowed.getDate() + 14);
+
+    // 3. Batas Tanggal PJJ (Bisa pilih dari 1 Bulan lalu sampai dengan HARI INI)
+    let minPjj = new Date(today);
+    minPjj.setMonth(minPjj.getMonth() - 1);
+    let maxPjj = new Date(today);
 
     const formatDate = (d) => {
       let month = '' + (d.getMonth() + 1);
@@ -54,15 +53,14 @@ export default function WakasisKompensasi() {
     };
 
     return { 
-      minDistDate: formatDate(minAllowed > thisMonday ? minAllowed : thisMonday), 
-      maxDistDate: formatDate(thisFriday),
-      minPjjDate: formatDate(lastMonday), 
-      maxPjjDate: formatDate(lastFriday),
-      isClosedForThisWeek
+      minDistDate: formatDate(minAllowed), 
+      maxDistDate: formatDate(maxAllowed),
+      minPjjDate: formatDate(minPjj), 
+      maxPjjDate: formatDate(maxPjj)
     };
   };
 
-  const { minDistDate, maxDistDate, minPjjDate, maxPjjDate, isClosedForThisWeek } = getKompensasiRanges();
+  const { minDistDate, maxDistDate, minPjjDate, maxPjjDate } = getKompensasiRanges();
 
   useEffect(() => {
     loadClasses();
@@ -199,18 +197,8 @@ export default function WakasisKompensasi() {
           </div>
         </div>
 
-        {/* TIMPA BLOK LOADING DAN FORM DENGAN KODE INI */}
         {loading ? (
           <p className="font-bold text-slate-400">Memuat data kelas...</p>
-        ) : isClosedForThisWeek ? (
-          <div className="bg-slate-50 border-2 border-dashed border-slate-200 p-10 rounded-3xl text-center">
-            <span className="text-6xl mb-4 block">⏳</span>
-            <h3 className="text-2xl font-black text-slate-800 mb-2">Batas Waktu Pekan Ini Telah Habis</h3>
-            <p className="text-slate-500 font-medium max-w-lg mx-auto">
-              Berdasarkan SOP (H-1 sebelum pukul 12:00 WIB), pengajuan pesanan kompensasi untuk pekan ini sudah ditutup. 
-              Sistem akan kembali membuka pesanan pada pekan berikutnya.
-            </p>
-          </div>
         ) : (
           <form onSubmit={handleSubmit} className="space-y-8">
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
