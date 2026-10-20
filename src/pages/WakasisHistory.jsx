@@ -116,6 +116,50 @@ export default function WakasisHistory() {
     return dateObj.toLocaleDateString('id-ID', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
   };
 
+  // 🌟 HELPER: Cek batas waktu pengajuan (Minimal untuk Besok)
+  const canRequestCancel = (orderDateStr) => {
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const orderDate = new Date(orderDateStr + 'T00:00:00');
+    return orderDate > today; // Hari H tidak bisa diajukan
+  };
+
+  // 🌟 FUNGSI: Eksekusi Pengajuan Libur (Soft Cancel)
+  const handleRequestCancel = async (o) => {
+    // Cegah double klik jika sudah diajukan
+    if (o.special_request && o.special_request.includes('🚨 REQUEST LIBUR')) {
+      return alert("Pengajuan libur sudah terkirim. Silakan tunggu konfirmasi/mediasi dari Dapur Pusat.");
+    }
+
+    const reason = window.prompt(`PENGAJUAN LIBUR KATERING\n\nKelas: ${o.class_name}\nTanggal: ${formatTanggalIndo(o.order_date)}\n\nMasukkan alasan (Contoh: Pembagian Raport, Study Tour):`);
+    
+    if (reason === null) return; 
+    if (reason.trim() === '') return alert("Alasan libur wajib diisi!");
+
+    const isConfirm = window.confirm(`PENTING!\n\nKarena Data PO Katering kemungkinan sudah dikirim ke Vendor pekan lalu, sistem TIDAK AKAN langsung menghapus tagihan/porsi Anda.\n\nSistem akan mengirimkan "🚨 REQUEST LIBUR" ke Dapur Pusat agar mereka bisa bernegosiasi dengan Vendor.\n\nLanjutkan pengajuan?`);
+    if (!isConfirm) return;
+
+    setLoading(true);
+    try {
+      const { error: cancelErr } = await supabase
+        .from('orders')
+        .update({
+          // ⚠️ KITA HANYA MENGUBAH CATATAN, PORSI TETAP UTUH DEMI KEAMANAN BAST!
+          special_request: `🚨 REQUEST LIBUR: ${reason} (Menunggu ACC Dapur)`
+        })
+        .eq('id', o.id);
+
+      if (cancelErr) throw cancelErr;
+      
+      alert("✅ Pengajuan Libur berhasil dikirim! Mohon infokan juga di Grup WA agar Koordinator Dapur bisa segera menelepon Vendor.");
+      fetchHistory(); 
+    } catch (error) {
+      alert("Gagal mengirim pengajuan: " + error.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
   return (
     <WakasisLayout title="Riwayat Pesanan">
       <div className="bg-white p-8 rounded-[2rem] shadow-sm border border-slate-100 relative">
@@ -162,6 +206,8 @@ export default function WakasisHistory() {
                 currentData.map((o) => {
                   const isEditable = !o.status || o.status === 'Menunggu';
                   const isHoliday = o.total_netto === 0;
+                  // 🌟 VARIABEL BARU: Bisa diajukan libur asalkan belum hari H
+                  const isCancelable = !isHoliday && canRequestCancel(o.order_date);
 
                   return (
                     <tr key={o.id} className="hover:bg-slate-50 transition-colors border-b border-slate-50 last:border-0 group">
@@ -215,14 +261,29 @@ export default function WakasisHistory() {
                         </span>
                       </td>
                       <td className="p-4 text-right align-top">
-                        {isEditable ? (
-                          <div className="flex justify-end items-center gap-2 opacity-100 md:opacity-0 group-hover:opacity-100 transition-opacity">
-                            <button onClick={() => setEditModal({ isOpen: true, data: o })} className="w-8 h-8 flex items-center justify-center bg-blue-50 hover:bg-blue-600 text-blue-600 hover:text-white rounded-lg transition shadow-sm" title="Edit Pesanan">✏️</button>
-                            <button onClick={() => handleDelete(o.id, o.class_name, o.order_date)} className="w-8 h-8 flex items-center justify-center bg-rose-50 hover:bg-rose-600 text-rose-600 hover:text-white rounded-lg transition shadow-sm" title="Hapus Pesanan">🗑️</button>
-                          </div>
-                        ) : (
-                          <span className="text-xs font-bold text-slate-300">Terkunci 🔒</span>
-                        )}
+                        <div className="flex flex-col items-end gap-2">
+                          
+                          {/* --- Menu Edit/Delete (Hanya aktif jika form pekanan belum dikunci Dapur) --- */}
+                          {isEditable ? (
+                            <div className="flex justify-end items-center gap-2 opacity-100 md:opacity-0 group-hover:opacity-100 transition-opacity">
+                              <button onClick={() => setEditModal({ isOpen: true, data: o })} className="w-8 h-8 flex items-center justify-center bg-blue-50 hover:bg-blue-600 text-blue-600 hover:text-white rounded-lg transition shadow-sm" title="Edit Pesanan">✏️</button>
+                              <button onClick={() => handleDelete(o.id, o.class_name, o.order_date)} className="w-8 h-8 flex items-center justify-center bg-rose-50 hover:bg-rose-600 text-rose-600 hover:text-white rounded-lg transition shadow-sm" title="Hapus Pesanan">🗑️</button>
+                            </div>
+                          ) : (
+                            !isCancelable && <span className="text-xs font-bold text-slate-300">Terkunci 🔒</span>
+                          )}
+
+                          {/* --- 🌟 TOMBOL PENGAJUAN LIBUR MENDADAK --- */}
+                          {isCancelable && (
+                            <button 
+                              onClick={() => handleRequestCancel(o)}
+                              className="px-3 py-1.5 bg-rose-50 hover:bg-rose-500 text-rose-600 hover:text-white font-bold text-[10px] uppercase tracking-wider rounded-lg border border-rose-200 transition-all shadow-sm flex items-center gap-1"
+                            >
+                              ✋ Ajukan Libur
+                            </button>
+                          )}
+
+                        </div>
                       </td>
                     </tr>
                   )

@@ -25,7 +25,9 @@ export default function PantryRekap() {
   const [filterSatdik, setFilterSatdik] = useState('');
   const [filterClass, setFilterClass] = useState('');
   const [filterServeType, setFilterServeType] = useState('');
-  const [filterStatus, setFilterStatus] = useState(''); // 🌟 TAMBAHAN BARU
+  const [filterStatus, setFilterStatus] = useState('');
+  const [filterSpecial, setFilterSpecial] = useState(''); // 🌟 TAMBAHAN: Filter Khusus Libur
+  const [liburAlerts, setLiburAlerts] = useState([]);     // 🌟 TAMBAHAN: State Alarm Libur
   const [currentPage, setCurrentPage] = useState(1);
   const itemsPerPage = 10;
 
@@ -51,6 +53,12 @@ export default function PantryRekap() {
      
       if (ordersError) throw ordersError;
       setOrders(ordersData || []);
+
+      // 🌟 TAMBAHAN: Tangkap pesanan yang mengandung kata kunci REQUEST LIBUR
+      const pendingLibur = (ordersData || []).filter(o => 
+        o.special_request && o.special_request.includes('🚨 REQUEST LIBUR')
+      );
+      setLiburAlerts(pendingLibur);
 
       // Ambil data ekstra hari H dari daily_extras
       const { data: extraRecord } = await supabase
@@ -153,11 +161,15 @@ export default function PantryRekap() {
     const matchClass = filterClass ? (o.class_name || '').toLowerCase().includes(filterClass.toLowerCase()) : true;
     const matchServeType = filterServeType ? o.serve_type === filterServeType : true; 
     
-    // 🌟 LOGIKA FILTER STATUS (Anggap data kosong sebagai 'Menunggu')
     const currentStatus = o.status || 'Menunggu';
     const matchStatus = filterStatus ? currentStatus === filterStatus : true;
 
-    return matchDate && matchSatdik && matchClass && matchServeType && matchStatus;
+    // 🌟 TAMBAHAN: Logika penyaring data khusus pengajuan libur
+    const matchSpecial = filterSpecial === 'Request Libur' 
+      ? (o.special_request && o.special_request.includes('🚨 REQUEST LIBUR'))
+      : true;
+
+    return matchDate && matchSatdik && matchClass && matchServeType && matchStatus && matchSpecial;
   });
 
   const totalPages = Math.ceil(filteredOrders.length / itemsPerPage) || 1;
@@ -277,6 +289,59 @@ export default function PantryRekap() {
     }
   };
 
+  // 🌟 FUNGSI: Dapur Menolak Pengajuan Libur
+  const handleRejectLibur = async (o) => {
+    const reason = window.prompt(`TOLAK PENGAJUAN LIBUR\n\nKelas: ${o.class_name}\nTanggal: ${formatTanggalIndo(o.order_date)}\n\nMasukkan alasan (Contoh: Bahan makanan sudah terlanjur dimasak Vendor):`);
+    
+    if (reason === null) return;
+    if (reason.trim() === '') return alert("Alasan penolakan wajib diisi untuk menginformasikan Wakasis!");
+
+    setLoading(true);
+    try {
+      const { error } = await supabase
+        .from('orders')
+        .update({ special_request: `❌ LIBUR DITOLAK: ${reason}` })
+        .eq('id', o.id);
+
+      if (error) throw error;
+      Swal.fire({ icon: 'success', title: 'Ditolak!', text: 'Pengajuan libur ditolak, alarm dimatikan.', timer: 2000, showConfirmButton: false });
+      fetchData();
+    } catch (error) {
+      Swal.fire('Gagal', error.message, 'error');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // 🌟 FUNGSI: Dapur Menyetujui Pengajuan Libur
+  const handleAcceptLibur = async (o) => {
+    const isConfirm = window.confirm(`Setujui Libur untuk kelas ${o.class_name}?\n\nPorsi masak akan di-NOL-kan, dan tagihan BAST akan otomatis menyesuaikan.`);
+    if (!isConfirm) return;
+
+    setLoading(true);
+    try {
+      const { error } = await supabase
+        .from('orders')
+        .update({
+          total_netto: 0,
+          porsi_masak: 0,
+          special_request: `✅ LIBUR DISETUJUI (Dapur & Vendor ACC)`,
+          is_edited_by_pantry: true,
+          original_netto: o.is_edited_by_pantry ? o.original_netto : o.total_netto,
+          edit_reason: 'ACC Pengajuan Libur Mendadak'
+        })
+        .eq('id', o.id);
+
+      if (error) throw error;
+      Swal.fire({ icon: 'success', title: 'Disetujui!', text: 'Porsi berhasil di-NOL-kan, alarm dimatikan.', timer: 2000, showConfirmButton: false });
+      fetchData();
+    } catch (error) {
+      Swal.fire('Gagal', error.message, 'error');
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const handleBulkUpdateEfisiensi = async () => {
     const { startDate, endDate, newEff } = bulkEffModal;
     const effValue = Number(newEff);
@@ -339,8 +404,15 @@ export default function PantryRekap() {
 
   const tabClass = (name) => `px-6 py-3 rounded-2xl font-bold text-sm transition-all duration-300 ${activeTab === name ? "bg-orange-500 text-white shadow-md shadow-orange-500/30" : "bg-white text-slate-500 hover:bg-orange-50 border border-slate-100"}`;
 
-  // Mengelompokkan alert kompensasi berdasarkan tanggal pesanan (order_date)
+  // Mengelompokkan alert kompensasi berdasarkan tanggal pesanan
   const groupedAlerts = kompensasiAlerts.reduce((acc, curr) => {
+    if (!acc[curr.order_date]) acc[curr.order_date] = [];
+    acc[curr.order_date].push(curr);
+    return acc;
+  }, {});
+
+  // 🌟 TAMBAHAN: Mengelompokkan alert REQUEST LIBUR berdasarkan tanggal pesanan
+  const groupedLiburAlerts = liburAlerts.reduce((acc, curr) => {
     if (!acc[curr.order_date]) acc[curr.order_date] = [];
     acc[curr.order_date].push(curr);
     return acc;
@@ -392,6 +464,47 @@ export default function PantryRekap() {
                     setCurrentPage(1);
                   }} 
                   className="py-2.5 bg-rose-600 hover:bg-rose-700 text-white font-black rounded-xl shadow-md text-xs uppercase tracking-wider active:scale-95 transition-all w-full"
+                >
+                  Buka & Filter Data ➡️
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* 🚨 ALARM PENGAJUAN LIBUR MENDADAK (SOFT CANCEL) 🚨 */}
+      {liburAlerts.length > 0 && (
+        <div className="bg-gradient-to-r from-amber-500 to-amber-400 p-6 md:p-8 rounded-[2rem] shadow-xl shadow-amber-500/30 mb-8 border border-amber-300">
+          <div className="flex items-start md:items-center gap-4 mb-6 border-b border-white/20 pb-4">
+            <div className="bg-white/20 p-3 rounded-2xl animate-pulse">
+              <span className="text-4xl block">✋</span>
+            </div>
+            <div className="text-white">
+              <h4 className="font-black text-2xl uppercase tracking-widest drop-shadow-sm">Ada Pengajuan Libur Mendadak!</h4>
+              <p className="text-sm font-medium mt-1 text-amber-50">Wakasis mengajukan pembatalan (libur) untuk pesanan yang PO-nya kemungkinan sudah ditarik. Segera mediasi dengan Vendor!</p>
+            </div>
+          </div>
+          
+          <div className="flex flex-wrap gap-4">
+            {Object.entries(groupedLiburAlerts).map(([date, items]) => (
+              <div key={date} className="bg-white p-5 rounded-2xl flex flex-col justify-between w-full sm:w-[280px] shadow-sm border border-amber-100">
+                <div className="mb-4">
+                  <p className="text-[10px] font-black text-amber-500 uppercase tracking-widest mb-1">Target Tanggal PO</p>
+                  <p className="font-black text-slate-800 text-lg">{formatTanggalIndo(date)}</p>
+                  <p className="text-xs font-bold text-amber-600 bg-amber-50 px-2 py-1 rounded-md inline-block mt-2">
+                    {items.length} Kelas Mengajukan Libur
+                  </p>
+                </div>
+                <button 
+                  onClick={() => {
+                    setActiveTab('pekanan'); 
+                    setFilterDate(date); 
+                    setFilterSpecial('Request Libur'); // 🌟 AKTIFKAN FILTER KHUSUS
+                    setFilterSatdik(''); setFilterClass(''); setFilterServeType(''); setFilterStatus(''); 
+                    setCurrentPage(1);
+                  }} 
+                  className="py-2.5 bg-amber-500 hover:bg-amber-600 text-white font-black rounded-xl shadow-md text-xs uppercase tracking-wider active:scale-95 transition-all w-full"
                 >
                   Buka & Filter Data ➡️
                 </button>
@@ -587,6 +700,14 @@ export default function PantryRekap() {
               </div>
             </div>
           )}
+
+          {/* 🌟 INDIKATOR FILTER KHUSUS LIBUR AKTIF */}
+          {filterSpecial === 'Request Libur' && (
+            <div className="mb-4 bg-amber-100 text-amber-800 p-4 rounded-xl flex items-center justify-between border border-amber-200 shadow-sm animate-pulse">
+              <span className="text-sm font-black flex items-center gap-2"><span>🚨</span> FILTER AKTIF: Hanya menampilkan kelas yang mengajukan libur mendadak!</span>
+              <button onClick={() => setFilterSpecial('')} className="bg-amber-200 hover:bg-amber-300 px-4 py-1.5 rounded-lg text-xs font-black transition text-amber-900 shadow-sm">Tutup Filter ✕</button>
+            </div>
+          )}
           
           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-4 mb-6 bg-slate-50 p-6 rounded-3xl border border-slate-100">
             <div>
@@ -624,7 +745,9 @@ export default function PantryRekap() {
             <div className="sm:col-span-2 md:col-span-3 xl:col-span-5 flex justify-end">
               <button 
                 onClick={() => {
-                  setFilterDate(''); setFilterSatdik(''); setFilterClass(''); setFilterServeType(''); setFilterStatus(''); setCurrentPage(1);
+                  setFilterDate(''); setFilterSatdik(''); setFilterClass(''); setFilterServeType(''); setFilterStatus(''); 
+                  setFilterSpecial(''); // 🌟 TAMBAHAN
+                  setCurrentPage(1);
                 }} 
                 className="text-xs font-bold text-slate-400 hover:text-orange-500 transition flex items-center gap-1"
               >
@@ -650,7 +773,9 @@ export default function PantryRekap() {
                   currentData.map((o) => {
                     const porsiMasak = getPorsiMasak(o);
                     const isDiscounted = porsiMasak < (o.total_netto || 0);
-
+                    // 🌟 TAMBAHAN: Detektor apakah kelas ini sedang minta libur
+                    const isRequestLibur = o.special_request && o.special_request.includes('🚨 REQUEST LIBUR');
+                    
                     const dataNetto = o.is_edited_by_pantry ? o.original_netto : o.total_netto;
                     const dbTotal = o.total_students || dataNetto; 
                     const missing = dbTotal - dataNetto;
@@ -700,16 +825,28 @@ export default function PantryRekap() {
                           )}
                         </td>
                         <td className="p-4 text-right align-top">
-                          {!o.status || o.status === 'Menunggu' ? (
-                            <div className="flex items-center justify-end gap-2">
-                              <button onClick={() => setEditModal({ isOpen: true, data: { ...o, edit_reason: o.edit_reason || '' } })} className="w-9 h-9 flex items-center justify-center bg-white border border-slate-200 hover:border-amber-500 hover:bg-amber-50 text-slate-400 hover:text-amber-600 rounded-lg transition-all shadow-sm" title="Revisi">✏️</button>
-                              <button onClick={() => handleConfirmOrder(o)} disabled={!isWeeklyLocked} className={`px-4 py-2 font-bold text-xs rounded-lg transition-all shadow-sm ${!isWeeklyLocked ? 'bg-slate-100 border border-slate-200 text-slate-400 cursor-not-allowed' : 'bg-white border border-slate-200 hover:border-emerald-500 hover:bg-emerald-50 hover:text-emerald-600 text-slate-600'}`}>Proses ➡️</button>
+                          {/* 🌟 JIKA ADA REQUEST LIBUR, TAMPILKAN 2 TOMBOL AKSI CEPAT INI */}
+                          {isRequestLibur ? (
+                            <div className="flex flex-col items-end gap-2">
+                              <span className="text-[9px] font-black text-amber-500 uppercase tracking-widest animate-pulse">Mediasi Vendor Diperlukan:</span>
+                              <div className="flex justify-end gap-2 mt-1">
+                                <button onClick={() => handleAcceptLibur(o)} className="px-3 py-1.5 bg-emerald-50 text-emerald-600 border border-emerald-200 hover:bg-emerald-500 hover:text-white text-[10px] font-bold uppercase tracking-wider rounded-lg shadow-sm transition">✅ ACC (Nol Porsi)</button>
+                                <button onClick={() => handleRejectLibur(o)} className="px-3 py-1.5 bg-rose-50 text-rose-600 border border-rose-200 hover:bg-rose-500 hover:text-white text-[10px] font-bold uppercase tracking-wider rounded-lg shadow-sm transition">❌ Tolak</button>
+                              </div>
                             </div>
                           ) : (
-                            <div className="flex flex-col items-end gap-2">
-                              <span className="inline-flex items-center gap-1 px-3 py-1.5 bg-emerald-100 text-emerald-700 font-bold rounded-lg text-[10px] uppercase tracking-wider shadow-sm border border-emerald-200">✅ {o.status}</span>
-                              <button onClick={() => handleUnlockOrder(o)} className="px-3 py-1.5 bg-rose-50 hover:bg-rose-500 border border-rose-200 text-rose-600 hover:text-white font-bold text-[10px] uppercase tracking-wider rounded-lg transition-all shadow-sm flex items-center gap-1" title="Buka Akses">🔓 Buka Akses</button>
-                            </div>
+                            /* --- RENDER MENU DEFAULT JIKA TIDAK ADA REQUEST LIBUR --- */
+                            !o.status || o.status === 'Menunggu' ? (
+                              <div className="flex items-center justify-end gap-2">
+                                <button onClick={() => setEditModal({ isOpen: true, data: { ...o, edit_reason: o.edit_reason || '' } })} className="w-9 h-9 flex items-center justify-center bg-white border border-slate-200 hover:border-amber-500 hover:bg-amber-50 text-slate-400 hover:text-amber-600 rounded-lg transition-all shadow-sm" title="Revisi">✏️</button>
+                                <button onClick={() => handleConfirmOrder(o)} disabled={!isWeeklyLocked} className={`px-4 py-2 font-bold text-xs rounded-lg transition-all shadow-sm ${!isWeeklyLocked ? 'bg-slate-100 border border-slate-200 text-slate-400 cursor-not-allowed' : 'bg-white border border-slate-200 hover:border-emerald-500 hover:bg-emerald-50 hover:text-emerald-600 text-slate-600'}`}>Proses ➡️</button>
+                              </div>
+                            ) : (
+                              <div className="flex flex-col items-end gap-2">
+                                <span className="inline-flex items-center gap-1 px-3 py-1.5 bg-emerald-100 text-emerald-700 font-bold rounded-lg text-[10px] uppercase tracking-wider shadow-sm border border-emerald-200">✅ {o.status}</span>
+                                <button onClick={() => handleUnlockOrder(o)} className="px-3 py-1.5 bg-rose-50 hover:bg-rose-500 border border-rose-200 text-rose-600 hover:text-white font-bold text-[10px] uppercase tracking-wider rounded-lg transition-all shadow-sm flex items-center gap-1" title="Buka Akses">🔓 Buka Akses</button>
+                              </div>
+                            )
                           )}
                         </td>
                       </tr>
