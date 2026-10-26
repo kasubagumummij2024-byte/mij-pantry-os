@@ -107,7 +107,8 @@ export default function AnalitikDashboard() {
         'MI Kelas Tinggi (4-6)': { rupiah: 0, porsi: 0 },
         'MTs (Madrasah Tsanawiyah)': { rupiah: 0, porsi: 0 },
         'MA (Madrasah Aliyah)': { rupiah: 0, porsi: 0 },
-        'Kompensasi PJJ (Snack)': { rupiah: 0, porsi: 0 }
+        'Kompensasi PJJ (Snack)': { rupiah: 0, porsi: 0 },
+        'Tagihan Ekstra / VIP': { rupiah: 0, porsi: 0 } // 🌟 TAMBAHAN UNTUK TUMPENG DLL
       };
       let vendorExpenseMap = {}; 
       
@@ -214,6 +215,44 @@ export default function AnalitikDashboard() {
           vendorExpenseMap[vId].porsi += Math.round(validTotalPorsi);
         }
       });
+
+      // 🌟 KODE BARU: MENGAMBIL DAN MENGHITUNG TAGIHAN KHUSUS/VIP DARI INVOICE TERKUNCI
+      // SAFETY CHECK: Hanya masukkan Tagihan Ekstra jika dashboard dalam mode "Semua Unit" (Global)
+      if (filterSatdik === 'Semua Unit') {
+        const { data: invoices } = await supabase
+          .from('vendor_invoices')
+          .select('vendor_id, extra_bills')
+          .eq('status', 'Terkunci');
+
+        (invoices || []).forEach(inv => {
+          const extras = inv.extra_bills || [];
+          extras.forEach(ex => {
+            // Hanya hitung tagihan ekstra yang tanggalnya masuk dalam filter analitik saat ini
+            if (ex.date >= startStr && ex.date <= endStr) {
+              const vId = inv.vendor_id;
+              
+              // 1. Tambahkan ke Grand Total (Header Angka)
+              totalPengeluaran += ex.subtotal;
+              totalPorsi += ex.qty; // Qty disamakan sebagai porsi agar statistik tidak error
+
+              // 2. Tambahkan ke Distribusi Pie Chart (Warna & Potongan Baru)
+              satdikMap['Tagihan Ekstra / VIP'].rupiah += ex.subtotal;
+              satdikMap['Tagihan Ekstra / VIP'].porsi += ex.qty;
+
+              // 3. Tambahkan ke Grafik Tren Harian (Garis Naik)
+              if (!dailyMap[ex.date]) dailyMap[ex.date] = { tanggal: ex.date, Pengeluaran: 0, Porsi: 0 };
+              dailyMap[ex.date].Pengeluaran += ex.subtotal;
+              dailyMap[ex.date].Porsi += ex.qty;
+
+              // 4. Tambahkan ke Omzet Vendor (Grafik Batang)
+              if (!vendorExpenseMap[vId]) vendorExpenseMap[vId] = { rupiah: 0, porsi: 0 };
+              vendorExpenseMap[vId].rupiah += ex.subtotal;
+              vendorExpenseMap[vId].porsi += ex.qty;
+            }
+          });
+        });
+      }
+      // 🌟 AKHIR KODE BARU
 
       const trendArray = Object.values(dailyMap).sort((a, b) => new Date(a.tanggal) - new Date(b.tanggal));
       
